@@ -191,6 +191,10 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/today":
+                self.server.auth.require_authorized_read(
+                    self._get_client_ip(),
+                    self._get_shift_token(),
+                )
                 since_raw = query.get("since_version", [None])[0]
                 since_day = query.get("since_day", [None])[0]
                 since_version = None
@@ -207,11 +211,19 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/history":
+                self.server.auth.require_authorized_read(
+                    self._get_client_ip(),
+                    self._get_shift_token(),
+                )
                 days = self.server.store.list_history_days()
                 self._send_json(HTTPStatus.OK, {"days": days})
                 return
 
             if path == "/api/history/search":
+                self.server.auth.require_authorized_read(
+                    self._get_client_ip(),
+                    self._get_shift_token(),
+                )
                 q = query.get("q", [""])[0]
                 status_filter = query.get("status", ["all"])[0]
                 shift_filter = query.get("shift", ["all"])[0]
@@ -226,6 +238,10 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
             parts = [p for p in path.split("/") if p]
             # GET /api/history/<YYYY-MM-DD>
             if len(parts) == 3 and parts[0] == "api" and parts[1] == "history":
+                self.server.auth.require_authorized_read(
+                    self._get_client_ip(),
+                    self._get_shift_token(),
+                )
                 sale_date = parts[2]
                 since_raw = query.get("since_version", [None])[0]
                 since_version = None
@@ -318,6 +334,7 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
                     tid=body.get("tid", ""),
                     status=body.get("status", ""),
                     shift=authz["shift"],
+                    lancado_por=authz["lancado_por"],
                     allow_override=authz["allow_override"],
                 )
                 self._send_json(HTTPStatus.OK, result)
@@ -338,6 +355,7 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
                     tid=body.get("tid", ""),
                     status=body.get("status", ""),
                     shift=authz["shift"],
+                    lancado_por=authz["lancado_por"],
                     allow_override=authz["allow_override"],
                 )
                 self._send_json(HTTPStatus.OK, result)

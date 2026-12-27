@@ -1,9 +1,9 @@
-"""IP-based station assignment, individual PINs, HMAC session tokens, and shift locks.
+"""IP-based station authorization, profiles (Faturamento/Recepção/Leitura), individual PINs, and HMAC tokens.
 
 Pure Python 3 standard library (`hmac`, `hashlib`, `secrets`, `json`, `ipaddress`).
 Configuration lives in `data/shift_config.json` (gitignored so real IPs and PINs
 never enter version control). If `data/shift_config.json` does not exist or has
-`"enabled": false`, the server runs in open/demo mode without restricting shifts.
+`"enabled": false`, the server runs in open/demo mode without restricting access.
 """
 
 from __future__ import annotations
@@ -21,8 +21,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-VALID_SHIFTS = ("Faturamento", "Recepção")
-VALID_UNLOCK_ACTIONS = {"faturamento", "recepcao", "supervisor", "admin"}
+VALID_SHIFTS = ("Faturamento", "Recepção", "Leitura")
+WRITABLE_SHIFTS = ("Faturamento", "Recepção")
+VALID_UNLOCK_ACTIONS = {"faturamento", "recepcao", "leitura", "supervisor", "admin"}
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_SECONDS = 30
 
@@ -44,11 +45,11 @@ def _is_localhost(ip: str) -> bool:
 def _default_config() -> dict[str, Any]:
     return {
         "enabled": False,
-        "default_shift": "Recepção",
-        "allow_localhost_faturamento": True,
+        "localhost_default_shift": "Leitura",
         "pins": {
             "faturamento": "",
             "recepcao": "",
+            "leitura": "",
             "supervisor": "",
             "admin": "",
         },
@@ -58,7 +59,7 @@ def _default_config() -> dict[str, Any]:
 
 
 class ShiftAuthManager:
-    """Manages IP-to-shift stations, individual PIN unlocks, and HMAC session tokens."""
+    """Manages IP station gate, profiles (Faturamento/Recepção/Leitura), PIN unlocks, and HMAC tokens."""
 
     def __init__(
         self,
@@ -95,9 +96,17 @@ class ShiftAuthManager:
     def _normalize_config(self, raw: dict[str, Any]) -> dict[str, Any]:
         cfg = _default_config()
         cfg["enabled"] = bool(raw.get("enabled", False))
-        default_shift = str(raw.get("default_shift") or "Recepção").strip()
-        cfg["default_shift"] = default_shift if default_shift else "Recepção"
-        cfg["allow_localhost_faturamento"] = bool(raw.get("allow_localhost_faturamento", True))
+
+        # Support new `localhost_default_shift` ("Leitura", "Faturamento", "Recepção", or null/"" to require registration)
+        if "localhost_default_shift" in raw:
+            val = raw.get("localhost_default_shift")
+            cfg["localhost_default_shift"] = str(val).strip() if val else None
+        elif "allow_localhost_faturamento" in raw:
+            cfg["localhost_default_shift"] = (
+                "Faturamento" if bool(raw.get("allow_localhost_faturamento")) else None
+            )
+        else:
+            cfg["localhost_default_shift"] = "Leitura"
 
         try:
             ttl = float(raw.get("session_ttl_hours", 8))
@@ -109,6 +118,7 @@ class ShiftAuthManager:
         cfg["pins"] = {
             "faturamento": str(raw_pins.get("faturamento", "") or "").strip(),
             "recepcao": str(raw_pins.get("recepcao", "") or "").strip(),
+            "leitura": str(raw_pins.get("leitura", "") or "").strip(),
             "supervisor": str(raw_pins.get("supervisor", "") or "").strip(),
             "admin": str(raw_pins.get("admin", "") or "").strip(),
         }
@@ -128,7 +138,7 @@ class ShiftAuthManager:
                 seen_ips.add(ip)
                 stations.append({"ip": ip, "shift": shift, "label": label})
 
-        # Backwards compatibility if someone wrote legacy `faturamento_ips`
+        # Legacy fallback
         legacy_ips = raw.get("faturamento_ips")
         if isinstance(legacy_ips, list):
             for item in legacy_ips:
@@ -170,13 +180,16 @@ class ShiftAuthManager:
                 return st
         return None
 
-    def _default_shift_for_ip_unlocked(self, client_ip: str) -> str:
+    def _station_default_shift_unlocked(self, client_ip: str) -> str | None:
+        """Return default profile for a known IP, or None if the workstation is unregistered."""
         station = self._find_station_unlocked(client_ip)
         if station is not None:
             return station["shift"]
-        if self._config.get("allow_localhost_faturamento", True) and _is_localhost(client_ip):
-            return "Faturamento"
-        return str(self._config.get("default_shift") or "Recepção")
+        if _is_localhost(client_ip):
+            host_default = self._config.get("localhost_default_shift")
+            if host_default:
+                return str(host_default)
+        return None
 
     def _sign_token(self, raw_id: str, client_ip: str) -> str:
         sig = hmac.new(
@@ -216,16 +229,20 @@ class ShiftAuthManager:
         with self._lock:
             enabled = bool(self._config.get("enabled", False))
             station = self._find_station_unlocked(client_ip)
-            default_shift = self._default_shift_for_ip_unlocked(client_ip)
+            default_shift = self._station_default_shift_unlocked(client_ip)
 
             if not enabled:
                 return {
                     "enabled": False,
+                    "authorized": True,
+                    "registered": True,
                     "client_ip": client_ip,
                     "station": station,
-                    "default_shift": default_shift,
-                    "active_shift": default_shift,
+                    "station_label": station["label"] if station else "",
+                    "default_shift": default_shift or "Faturamento",
+                    "active_shift": default_shift or "Faturamento",
                     "role": "open",
+                    "can_write": True,
                     "can_switch_freely": True,
                     "can_override_locks": True,
                     "can_manage_stations": False,
@@ -234,38 +251,81 @@ class ShiftAuthManager:
                 }
 
             sess = self._resolve_session_unlocked(client_ip, token)
-            if sess is None:
+            is_registered = default_shift is not None
+            role = sess["role"] if sess else "standard"
+
+            # Unregistered workstation: only Admin can enter temporarily without registering;
+            # Supervisor can authenticate on the lock screen solely to register the workstation.
+            if not is_registered:
+                is_admin = role == "admin"
+                is_sup = role == "supervisor"
+                active_shift = (
+                    (sess.get("active_shift") if sess else None) or "Faturamento"
+                    if is_admin
+                    else None
+                )
                 return {
                     "enabled": True,
+                    "authorized": is_admin,
+                    "registered": False,
                     "client_ip": client_ip,
-                    "station": station,
-                    "default_shift": default_shift,
-                    "active_shift": default_shift,
-                    "role": "standard",
-                    "can_switch_freely": False,
-                    "can_override_locks": False,
-                    "can_manage_stations": False,
+                    "station": None,
+                    "station_label": "",
+                    "default_shift": None,
+                    "active_shift": active_shift,
+                    "role": role if (is_admin or is_sup) else "unregistered",
+                    "can_write": is_admin,
+                    "can_switch_freely": is_admin,
+                    "can_override_locks": is_admin,
+                    "can_manage_stations": is_admin or is_sup,
                     "available_shifts": list(VALID_SHIFTS),
-                    "expires_at": None,
+                    "expires_at": (
+                        datetime.datetime.fromtimestamp(sess["expires_at"])
+                        .replace(microsecond=0)
+                        .isoformat()
+                        if sess
+                        else None
+                    ),
                 }
 
-            role = sess["role"]
-            active_shift = sess.get("active_shift") or default_shift
+            active_shift = (sess.get("active_shift") if sess else None) or default_shift
+            can_write = (active_shift != "Leitura") or (role in ("supervisor", "admin"))
             return {
                 "enabled": True,
+                "authorized": True,
+                "registered": True,
                 "client_ip": client_ip,
                 "station": station,
+                "station_label": station["label"] if station else "",
                 "default_shift": default_shift,
                 "active_shift": active_shift,
                 "role": role,
+                "can_write": can_write,
                 "can_switch_freely": role == "admin",
                 "can_override_locks": role in ("supervisor", "admin"),
                 "can_manage_stations": role in ("supervisor", "admin"),
                 "available_shifts": list(VALID_SHIFTS),
-                "expires_at": datetime.datetime.fromtimestamp(sess["expires_at"])
-                .replace(microsecond=0)
-                .isoformat(),
+                "expires_at": (
+                    datetime.datetime.fromtimestamp(sess["expires_at"])
+                    .replace(microsecond=0)
+                    .isoformat()
+                    if sess
+                    else None
+                ),
             }
+
+    def require_authorized_read(
+        self,
+        client_ip_raw: str,
+        token: str | None = None,
+    ) -> dict[str, Any]:
+        """Ensure the requesting workstation is registered (or has Admin override) before serving any data."""
+        ctx = self.get_context(client_ip_raw, token)
+        if ctx["enabled"] and not ctx["authorized"]:
+            raise PermissionError(
+                "Computador não cadastrado. Solicite a um Supervisor ou Admin para autorizar esta estação."
+            )
+        return ctx
 
     def unlock(
         self,
@@ -281,15 +341,14 @@ class ShiftAuthManager:
 
         if action_norm and action_norm != "auto" and action_norm not in VALID_UNLOCK_ACTIONS:
             raise ValueError(
-                "Ação inválida. Use 'faturamento', 'recepcao', 'supervisor', 'admin' ou omita para detecção automática."
+                "Ação inválida. Use 'faturamento', 'recepcao', 'leitura', 'supervisor', 'admin' ou omita para detecção automática."
             )
 
         with self._lock:
             if not self._config.get("enabled", False):
                 ctx = self.get_context(client_ip)
-                return {"token": None, "context": ctx}
+                return {"token": None, "matched": "open", "context": ctx}
 
-            # Rate-limit check per IP
             now_ts = time.time()
             fail_rec = self._failures.get(client_ip)
             if fail_rec and fail_rec["locked_until"] > now_ts:
@@ -302,8 +361,7 @@ class ShiftAuthManager:
             effective_action: str | None = None
 
             if not action_norm or action_norm == "auto":
-                # Auto-detect role/shift strictly from the unique PIN entered
-                for candidate in ("admin", "supervisor", "faturamento", "recepcao"):
+                for candidate in ("admin", "supervisor", "faturamento", "recepcao", "leitura"):
                     expected = str(pins.get(candidate, "") or "").strip()
                     if expected and pin_str and hmac.compare_digest(pin_str, expected):
                         effective_action = candidate
@@ -324,24 +382,39 @@ class ShiftAuthManager:
                     self._failures[client_ip] = {"count": cur_count, "locked_until": 0.0}
                 raise PermissionError("PIN incorreto.")
 
-            # Success -> clear failures
+            default_shift = self._station_default_shift_unlocked(client_ip)
+            if default_shift is None and effective_action not in ("supervisor", "admin"):
+                raise PermissionError(
+                    "Este computador não está cadastrado. Somente o PIN de Supervisor ou Admin pode autorizar."
+                )
+
+            # Valid PIN -> reset failure counter
             self._failures.pop(client_ip, None)
 
             prev_sess = self._resolve_session_unlocked(client_ip, current_token)
-            default_shift = self._default_shift_for_ip_unlocked(client_ip)
 
             if effective_action == "admin":
                 new_role = "admin"
-                new_shift = prev_sess["active_shift"] if prev_sess else default_shift
+                new_shift = (
+                    (prev_sess["active_shift"] if prev_sess else None)
+                    or (default_shift if default_shift and default_shift != "Leitura" else "Faturamento")
+                )
             elif effective_action == "supervisor":
                 new_role = "supervisor"
-                new_shift = prev_sess["active_shift"] if prev_sess else default_shift
+                new_shift = (
+                    (prev_sess["active_shift"] if prev_sess else None)
+                    or default_shift
+                    or "Faturamento"
+                )
             elif effective_action == "faturamento":
                 new_role = prev_sess["role"] if prev_sess and prev_sess["role"] in ("supervisor", "admin") else "shift_override"
                 new_shift = "Faturamento"
-            else:  # recepcao
+            elif effective_action == "recepcao":
                 new_role = prev_sess["role"] if prev_sess and prev_sess["role"] in ("supervisor", "admin") else "shift_override"
                 new_shift = "Recepção"
+            else:  # leitura
+                new_role = prev_sess["role"] if prev_sess and prev_sess["role"] in ("supervisor", "admin") else "shift_override"
+                new_shift = "Leitura"
 
             if current_token:
                 self._sessions.pop(current_token, None)
@@ -373,36 +446,52 @@ class ShiftAuthManager:
         requested_shift: str,
         token: str | None = None,
     ) -> dict[str, Any]:
-        """Validate whether this client IP/token is allowed to act as `requested_shift`.
+        """Validate whether this client IP/token is allowed to write (import/toggle) as `requested_shift`.
 
-        Returns `{shift, allow_override, role}`. Raises PermissionError if unauthorized.
+        Returns `{shift, lancado_por, allow_override, role}`. Raises PermissionError if unauthorized.
         """
-        ctx = self.get_context(client_ip_raw, token)
+        ctx = self.require_authorized_read(client_ip_raw, token)
         req_shift = str(requested_shift or "").strip()
-        if req_shift not in VALID_SHIFTS:
-            req_shift = ctx["active_shift"]
 
         if not ctx["enabled"]:
+            safe_shift = req_shift if req_shift in WRITABLE_SHIFTS else "Faturamento"
             return {
-                "shift": req_shift,
+                "shift": safe_shift,
+                "lancado_por": None,
                 "allow_override": True,
                 "role": "open",
             }
 
-        if ctx["can_switch_freely"]:
-            return {
-                "shift": req_shift,
-                "allow_override": True,
-                "role": ctx["role"],
-            }
-
-        if req_shift != ctx["active_shift"]:
+        if not ctx["can_write"]:
             raise PermissionError(
-                f"Esta estação está travada no turno '{ctx['active_shift']}'. Use o PIN de '{req_shift}' para trocar de turno."
+                "Esta estação está no perfil 'Leitura' (somente visualização). Use um PIN de turno, Supervisor ou Admin para editar."
             )
 
+        if ctx["can_switch_freely"]:
+            target_shift = req_shift if req_shift in WRITABLE_SHIFTS else (
+                ctx["active_shift"] if ctx["active_shift"] in WRITABLE_SHIFTS else "Faturamento"
+            )
+        else:
+            active_shift = ctx["active_shift"]
+            if active_shift == "Leitura":
+                # Supervisor on a Leitura station acting directly -> uses requested writable shift
+                target_shift = req_shift if req_shift in WRITABLE_SHIFTS else "Faturamento"
+            else:
+                if req_shift and req_shift != active_shift:
+                    raise PermissionError(
+                        f"Esta estação está travada no turno '{active_shift}'. Use o PIN de '{req_shift}' para trocar de turno."
+                    )
+                target_shift = active_shift
+
+        # Stamp the workstation's friendly nickname (`lancado_por`) ONLY when acting in the workstation's own shift
+        station = ctx.get("station")
+        lancado_por: str | None = None
+        if station and station.get("label") and station.get("shift") == target_shift:
+            lancado_por = station["label"]
+
         return {
-            "shift": ctx["active_shift"],
+            "shift": target_shift,
+            "lancado_por": lancado_por,
             "allow_override": bool(ctx["can_override_locks"]),
             "role": ctx["role"],
         }
@@ -428,7 +517,7 @@ class ShiftAuthManager:
             ctx = self._require_station_manager(client_ip_raw, token)
             return {
                 "client_ip": ctx["client_ip"],
-                "default_shift": self._config.get("default_shift", "Recepção"),
+                "localhost_default_shift": self._config.get("localhost_default_shift"),
                 "available_shifts": list(VALID_SHIFTS),
                 "stations": [dict(s) for s in self._config.get("stations", [])],
             }
@@ -470,6 +559,14 @@ class ShiftAuthManager:
 
             self._config["stations"] = stations
             self._save_config_unlocked()
+
+            # If this was an unregistered station unlocked by Supervisor solely to register itself,
+            # update the session's active_shift to match the newly registered profile.
+            if token and target_ip == ctx["client_ip"]:
+                sess = self._resolve_session_unlocked(ctx["client_ip"], token)
+                if sess is not None and sess["role"] == "supervisor":
+                    sess["active_shift"] = clean_shift
+
             return {
                 "station": {"ip": target_ip, "shift": clean_shift, "label": clean_label},
                 "stations": [dict(s) for s in stations],

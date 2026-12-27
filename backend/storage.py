@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS day_items (
     valor_bruto REAL NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pendente',
     turno TEXT,
+    lancado_por TEXT,
     lancado_em TEXT,
     added_at TEXT,
     import_id INTEGER NOT NULL DEFAULT 1
@@ -194,6 +195,7 @@ CREATE TABLE IF NOT EXISTS history_items (
     valor_bruto REAL NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pendente',
     turno TEXT,
+    lancado_por TEXT,
     lancado_em TEXT,
     added_at TEXT,
     PRIMARY KEY (sale_date, tid),
@@ -228,8 +230,19 @@ class SqliteDayStore:
 
         with self._lock:
             self._conn.executescript(SCHEMA_SQL)
+            self._ensure_columns_unlocked()
             self._conn.commit()
             self._ensure_current_day_unlocked()
+
+    def _ensure_columns_unlocked(self) -> None:
+        """Safe forward migration for existing SQLite databases."""
+        for table in ("day_items", "history_items"):
+            cols = {
+                r["name"]
+                for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            if "lancado_por" not in cols:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN lancado_por TEXT")
 
     def _now(self) -> datetime.datetime:
         return self._clock().replace(microsecond=0)
@@ -372,10 +385,16 @@ class SqliteDayStore:
                         self._conn.execute(
                             """
                             UPDATE history_items
-                            SET status = 'lancado', turno = ?, lancado_em = ?
+                            SET status = 'lancado', turno = ?, lancado_por = ?, lancado_em = ?
                             WHERE sale_date = ? AND tid = ?
                             """,
-                            (incoming.get("turno"), incoming.get("lancado_em"), sale_date, tid),
+                            (
+                                incoming.get("turno"),
+                                incoming.get("lancado_por"),
+                                incoming.get("lancado_em"),
+                                sale_date,
+                                tid,
+                            ),
                         )
                         existing_by_tid[tid] = "lancado"
                         preserved_done += 1
@@ -406,6 +425,7 @@ class SqliteDayStore:
                     valor_bruto,
                     in_status,
                     incoming.get("turno") if in_status == "lancado" else None,
+                    incoming.get("lancado_por") if in_status == "lancado" else None,
                     incoming.get("lancado_em") if in_status == "lancado" else None,
                     incoming.get("added_at") or now_str,
                 )
@@ -418,8 +438,8 @@ class SqliteDayStore:
             self._conn.executemany(
                 """
                 INSERT INTO history_items
-                    (sale_date, tid, position, cells_json, valor_bruto, status, turno, lancado_em, added_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (sale_date, tid, position, cells_json, valor_bruto, status, turno, lancado_por, lancado_em, added_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 to_insert,
             )
@@ -457,7 +477,7 @@ class SqliteDayStore:
 
         items = self._conn.execute(
             """
-            SELECT tid, cells_json, valor_bruto, status, turno, lancado_em, added_at
+            SELECT tid, cells_json, valor_bruto, status, turno, lancado_por, lancado_em, added_at
             FROM day_items
             ORDER BY position ASC
             """
@@ -487,6 +507,7 @@ class SqliteDayStore:
                     "valor_bruto": row["valor_bruto"],
                     "status": row["status"],
                     "turno": row["turno"],
+                    "lancado_por": row["lancado_por"],
                     "lancado_em": row["lancado_em"],
                     "added_at": row["added_at"],
                 }
@@ -579,7 +600,7 @@ class SqliteDayStore:
 
         items = self._conn.execute(
             """
-            SELECT tid, cells_json, valor_bruto, status, turno, lancado_em, added_at, import_id
+            SELECT tid, cells_json, valor_bruto, status, turno, lancado_por, lancado_em, added_at, import_id
             FROM day_items
             ORDER BY position ASC
             """
@@ -611,6 +632,7 @@ class SqliteDayStore:
                     "valor_bruto": round(float(r["valor_bruto"]), 2),
                     "status": r["status"],
                     "turno": r["turno"],
+                    "lancado_por": r["lancado_por"],
                     "lancado_em": r["lancado_em"],
                     "added_at": r["added_at"],
                     "import_id": int(r["import_id"]),
@@ -833,9 +855,9 @@ class SqliteDayStore:
 
             # Also check permanent history so re-uploading a previously launched TID never causes double-entry
             history_launched_by_tid = {
-                r["tid"]: (r["turno"], r["lancado_em"])
+                r["tid"]: (r["turno"], r["lancado_por"], r["lancado_em"])
                 for r in self._conn.execute(
-                    "SELECT tid, turno, lancado_em FROM history_items WHERE status = 'lancado'"
+                    "SELECT tid, turno, lancado_por, lancado_em FROM history_items WHERE status = 'lancado'"
                 ).fetchall()
             }
 
@@ -888,14 +910,16 @@ class SqliteDayStore:
                     valor_bruto = 0.0
 
                 if tid in history_launched_by_tid:
-                    h_turno, h_lancado_em = history_launched_by_tid[tid]
+                    h_turno, h_lancado_por, h_lancado_em = history_launched_by_tid[tid]
                     init_status = "lancado"
                     init_turno = h_turno
+                    init_lancado_por = h_lancado_por
                     init_lancado_em = h_lancado_em
                     preserved_done += 1
                 else:
                     init_status = "pendente"
                     init_turno = None
+                    init_lancado_por = None
                     init_lancado_em = None
                     added += 1
 
@@ -907,6 +931,7 @@ class SqliteDayStore:
                         valor_bruto,
                         init_status,
                         init_turno,
+                        init_lancado_por,
                         init_lancado_em,
                         now_str,
                         import_seq,
@@ -919,8 +944,8 @@ class SqliteDayStore:
                 self._conn.executemany(
                     """
                     INSERT INTO day_items
-                        (tid, position, cells_json, valor_bruto, status, turno, lancado_em, added_at, import_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (tid, position, cells_json, valor_bruto, status, turno, lancado_por, lancado_em, added_at, import_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     to_insert,
                 )
@@ -986,6 +1011,7 @@ class SqliteDayStore:
         tid: str,
         status: str,
         shift: str,
+        lancado_por: str | None = None,
         allow_override: bool = True,
     ) -> dict[str, Any]:
         safe_tid = str(tid or "").strip()
@@ -994,6 +1020,7 @@ class SqliteDayStore:
         if status not in VALID_STATUSES:
             raise ValueError("Status inválido. Use 'lancado' ou 'pendente'.")
         safe_shift = str(shift or "").strip()[:40] or "Faturamento"
+        safe_por = str(lancado_por or "").strip()[:80] or None
 
         with self._lock:
             self._ensure_current_day_unlocked()
@@ -1021,15 +1048,16 @@ class SqliteDayStore:
             next_version = int(state["version"]) + 1
             now_str = self._now().isoformat()
             turno = safe_shift if status == "lancado" else None
+            por = safe_por if status == "lancado" else None
             lancado_em = now_str if status == "lancado" else None
 
             self._conn.execute(
                 """
                 UPDATE day_items
-                SET status = ?, turno = ?, lancado_em = ?
+                SET status = ?, turno = ?, lancado_por = ?, lancado_em = ?
                 WHERE tid = ?
                 """,
-                (status, turno, lancado_em, safe_tid),
+                (status, turno, por, lancado_em, safe_tid),
             )
             self._conn.execute(
                 "UPDATE day_state SET version = ?, updated_at = ? WHERE id = 1",
@@ -1044,6 +1072,7 @@ class SqliteDayStore:
                     "valor_bruto": round(float(item_row["valor_bruto"]), 2),
                     "status": status,
                     "turno": turno,
+                    "lancado_por": por,
                     "lancado_em": lancado_em,
                     "added_at": item_row["added_at"],
                     "import_id": int(item_row["import_id"]),
@@ -1111,7 +1140,7 @@ class SqliteDayStore:
 
         items = self._conn.execute(
             """
-            SELECT tid, cells_json, valor_bruto, status, turno, lancado_em, added_at
+            SELECT tid, cells_json, valor_bruto, status, turno, lancado_por, lancado_em, added_at
             FROM history_items
             WHERE sale_date = ?
             ORDER BY position ASC
@@ -1133,6 +1162,7 @@ class SqliteDayStore:
                     "valor_bruto": round(float(r["valor_bruto"]), 2),
                     "status": r["status"],
                     "turno": r["turno"],
+                    "lancado_por": r["lancado_por"],
                     "lancado_em": r["lancado_em"],
                     "added_at": r["added_at"],
                 }
@@ -1175,6 +1205,7 @@ class SqliteDayStore:
         tid: str,
         status: str,
         shift: str,
+        lancado_por: str | None = None,
         allow_override: bool = True,
     ) -> dict[str, Any]:
         safe_date = validate_iso_date(sale_date)
@@ -1184,6 +1215,7 @@ class SqliteDayStore:
         if status not in VALID_STATUSES:
             raise ValueError("Status inválido. Use 'lancado' ou 'pendente'.")
         safe_shift = str(shift or "").strip()[:40] or "Faturamento"
+        safe_por = str(lancado_por or "").strip()[:80] or None
 
         with self._lock:
             self._ensure_current_day_unlocked()
@@ -1215,15 +1247,16 @@ class SqliteDayStore:
             next_version = int(d_row["version"]) + 1
             now_str = self._now().isoformat()
             turno = safe_shift if status == "lancado" else None
+            por = safe_por if status == "lancado" else None
             lancado_em = now_str if status == "lancado" else None
 
             self._conn.execute(
                 """
                 UPDATE history_items
-                SET status = ?, turno = ?, lancado_em = ?
+                SET status = ?, turno = ?, lancado_por = ?, lancado_em = ?
                 WHERE sale_date = ? AND tid = ?
                 """,
-                (status, turno, lancado_em, safe_date, safe_tid),
+                (status, turno, por, lancado_em, safe_date, safe_tid),
             )
             self._conn.execute(
                 "UPDATE history_days SET version = ?, updated_at = ? WHERE sale_date = ?",
@@ -1238,6 +1271,7 @@ class SqliteDayStore:
                     "valor_bruto": round(float(item_row["valor_bruto"]), 2),
                     "status": status,
                     "turno": turno,
+                    "lancado_por": por,
                     "lancado_em": lancado_em,
                     "added_at": item_row["added_at"],
                 },
@@ -1314,6 +1348,7 @@ class SqliteDayStore:
                     i.valor_bruto,
                     i.status,
                     i.turno,
+                    i.lancado_por,
                     i.lancado_em,
                     d.headers_json
                 FROM history_items i
@@ -1344,6 +1379,7 @@ class SqliteDayStore:
                             r["tid"],
                             r["status"] or "",
                             r["turno"] or "",
+                            r["lancado_por"] or "",
                             *(str(c) for c in cells),
                         ]
                     ).lower()
@@ -1368,6 +1404,7 @@ class SqliteDayStore:
                             "valor_bruto": v,
                             "status": r["status"],
                             "turno": r["turno"],
+                            "lancado_por": r["lancado_por"],
                             "lancado_em": r["lancado_em"],
                         }
                     )
