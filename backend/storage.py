@@ -198,13 +198,35 @@ CREATE TABLE IF NOT EXISTS history_items (
     lancado_por TEXT,
     lancado_em TEXT,
     added_at TEXT,
+    search_text TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (sale_date, tid),
     FOREIGN KEY (sale_date) REFERENCES history_days(sale_date) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_history_items_date_pos ON history_items (sale_date, position);
 CREATE INDEX IF NOT EXISTS idx_history_items_tid ON history_items (tid);
+CREATE INDEX IF NOT EXISTS idx_history_items_status_turno ON history_items (status, turno);
 """
+
+
+def _build_search_text(
+    sale_date: str,
+    tid: str,
+    cells: list[Any],
+    status: str | None,
+    turno: str | None,
+    lancado_por: str | None,
+) -> str:
+    return " ".join(
+        [
+            sale_date or "",
+            tid or "",
+            status or "",
+            turno or "",
+            lancado_por or "",
+            *(str(c) for c in (cells or [])),
+        ]
+    ).lower()
 
 
 class SqliteDayStore:
@@ -243,6 +265,32 @@ class SqliteDayStore:
             }
             if "lancado_por" not in cols:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN lancado_por TEXT")
+
+        hist_cols = {
+            r["name"]
+            for r in self._conn.execute("PRAGMA table_info(history_items)").fetchall()
+        }
+        if "search_text" not in hist_cols:
+            self._conn.execute(
+                "ALTER TABLE history_items ADD COLUMN search_text TEXT NOT NULL DEFAULT ''"
+            )
+            # Backfill existing history rows once
+            existing = self._conn.execute(
+                "SELECT sale_date, tid, cells_json, status, turno, lancado_por FROM history_items"
+            ).fetchall()
+            for r in existing:
+                st = _build_search_text(
+                    r["sale_date"],
+                    r["tid"],
+                    json.loads(r["cells_json"]),
+                    r["status"],
+                    r["turno"],
+                    r["lancado_por"],
+                )
+                self._conn.execute(
+                    "UPDATE history_items SET search_text = ? WHERE sale_date = ? AND tid = ?",
+                    (st, r["sale_date"], r["tid"]),
+                )
 
     def _now(self) -> datetime.datetime:
         return self._clock().replace(microsecond=0)
@@ -382,16 +430,30 @@ class SqliteDayStore:
                     preserved_done += 1
                 else:
                     if overwrite_pending_with_lancado and in_status == "lancado":
+                        cur_cells_row = self._conn.execute(
+                            "SELECT cells_json FROM history_items WHERE sale_date = ? AND tid = ?",
+                            (sale_date, tid),
+                        ).fetchone()
+                        cur_cells = json.loads(cur_cells_row["cells_json"]) if cur_cells_row else []
+                        new_st = _build_search_text(
+                            sale_date,
+                            tid,
+                            cur_cells,
+                            "lancado",
+                            incoming.get("turno"),
+                            incoming.get("lancado_por"),
+                        )
                         self._conn.execute(
                             """
                             UPDATE history_items
-                            SET status = 'lancado', turno = ?, lancado_por = ?, lancado_em = ?
+                            SET status = 'lancado', turno = ?, lancado_por = ?, lancado_em = ?, search_text = ?
                             WHERE sale_date = ? AND tid = ?
                             """,
                             (
                                 incoming.get("turno"),
                                 incoming.get("lancado_por"),
                                 incoming.get("lancado_em"),
+                                new_st,
                                 sale_date,
                                 tid,
                             ),
@@ -416,6 +478,12 @@ class SqliteDayStore:
             else:
                 valor_bruto = 0.0
 
+            item_turno = incoming.get("turno") if in_status == "lancado" else None
+            item_por = incoming.get("lancado_por") if in_status == "lancado" else None
+            item_search = _build_search_text(
+                sale_date, tid, aligned_cells, in_status, item_turno, item_por
+            )
+
             to_insert.append(
                 (
                     sale_date,
@@ -424,10 +492,11 @@ class SqliteDayStore:
                     json.dumps(aligned_cells, ensure_ascii=False),
                     valor_bruto,
                     in_status,
-                    incoming.get("turno") if in_status == "lancado" else None,
-                    incoming.get("lancado_por") if in_status == "lancado" else None,
+                    item_turno,
+                    item_por,
                     incoming.get("lancado_em") if in_status == "lancado" else None,
                     incoming.get("added_at") or now_str,
+                    item_search,
                 )
             )
             existing_by_tid[tid] = in_status
@@ -438,8 +507,8 @@ class SqliteDayStore:
             self._conn.executemany(
                 """
                 INSERT INTO history_items
-                    (sale_date, tid, position, cells_json, valor_bruto, status, turno, lancado_por, lancado_em, added_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (sale_date, tid, position, cells_json, valor_bruto, status, turno, lancado_por, lancado_em, added_at, search_text)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 to_insert,
             )
@@ -853,13 +922,28 @@ class SqliteDayStore:
                 for r in self._conn.execute("SELECT tid, status FROM day_items").fetchall()
             }
 
-            # Also check permanent history so re-uploading a previously launched TID never causes double-entry
-            history_launched_by_tid = {
-                r["tid"]: (r["turno"], r["lancado_por"], r["lancado_em"])
+            # Check permanent history ONLY for incoming TIDs (uses idx_history_items_tid instead of full scan)
+            incoming_tids = list(
+                {
+                    str(r.get("tid", "")).strip()
+                    for r in active_rows_to_import
+                    if str(r.get("tid", "")).strip()
+                }
+            )
+            history_launched_by_tid: dict[str, tuple[Any, Any, Any]] = {}
+            chunk_size = 400
+            for start in range(0, len(incoming_tids), chunk_size):
+                chunk = incoming_tids[start : start + chunk_size]
+                placeholders = ",".join("?" for _ in chunk)
                 for r in self._conn.execute(
-                    "SELECT tid, turno, lancado_por, lancado_em FROM history_items WHERE status = 'lancado'"
-                ).fetchall()
-            }
+                    f"SELECT tid, turno, lancado_por, lancado_em FROM history_items WHERE status = 'lancado' AND tid IN ({placeholders})",
+                    chunk,
+                ).fetchall():
+                    history_launched_by_tid[r["tid"]] = (
+                        r["turno"],
+                        r["lancado_por"],
+                        r["lancado_em"],
+                    )
 
             max_pos = self._conn.execute(
                 "SELECT COALESCE(MAX(position), -1) AS m FROM day_items"
@@ -1250,13 +1334,18 @@ class SqliteDayStore:
             por = safe_por if status == "lancado" else None
             lancado_em = now_str if status == "lancado" else None
 
+            item_cells = json.loads(item_row["cells_json"])
+            new_search_text = _build_search_text(
+                safe_date, safe_tid, item_cells, status, turno, por
+            )
+
             self._conn.execute(
                 """
                 UPDATE history_items
-                SET status = ?, turno = ?, lancado_por = ?, lancado_em = ?
+                SET status = ?, turno = ?, lancado_por = ?, lancado_em = ?, search_text = ?
                 WHERE sale_date = ? AND tid = ?
                 """,
-                (status, turno, por, lancado_em, safe_date, safe_tid),
+                (status, turno, por, lancado_em, new_search_text, safe_date, safe_tid),
             )
             self._conn.execute(
                 "UPDATE history_days SET version = ?, updated_at = ? WHERE sale_date = ?",
@@ -1333,14 +1422,46 @@ class SqliteDayStore:
         shift: str = "all",
         limit: int = 200,
     ) -> dict[str, Any]:
-        """Global search across all archived Cielo dates."""
+        """Global search across all archived Cielo dates using SQL-level filtering."""
         query_norm = str(q or "").strip().lower()
         safe_limit = max(1, min(int(limit or 200), 500))
 
+        where_clauses: list[str] = []
+        params: list[Any] = []
+
+        if status == "lancado":
+            where_clauses.append("i.status = 'lancado'")
+        elif status == "pendente":
+            where_clauses.append("i.status = 'pendente'")
+
+        if shift in VALID_SHIFTS:
+            where_clauses.append("i.turno = ?")
+            params.append(shift)
+
+        if query_norm:
+            escaped = query_norm.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where_clauses.append("i.search_text LIKE ? ESCAPE '\\'")
+            params.append(f"%{escaped}%")
+
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
         with self._lock:
             self._ensure_current_day_unlocked()
+            agg = self._conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS total_matched,
+                    COALESCE(SUM(i.valor_bruto), 0.0) AS total_valor,
+                    COALESCE(SUM(CASE WHEN i.status = 'lancado' THEN 1 ELSE 0 END), 0) AS done_count,
+                    COALESCE(SUM(CASE WHEN i.status != 'lancado' THEN 1 ELSE 0 END), 0) AS pending_count
+                FROM history_items i
+                {where_sql}
+                """,
+                params,
+            ).fetchone()
+
             sql_rows = self._conn.execute(
-                """
+                f"""
                 SELECT
                     i.sale_date,
                     i.tid,
@@ -1353,67 +1474,34 @@ class SqliteDayStore:
                     d.headers_json
                 FROM history_items i
                 JOIN history_days d ON d.sale_date = i.sale_date
+                {where_sql}
                 ORDER BY i.sale_date DESC, i.position ASC
-                """
+                LIMIT ?
+                """,
+                [*params, safe_limit],
             ).fetchall()
 
-            results: list[dict[str, Any]] = []
-            total_matched = 0
-            total_valor = 0.0
-            done_count = 0
-            pending_count = 0
+            results = [
+                {
+                    "sale_date": r["sale_date"],
+                    "headers": json.loads(r["headers_json"]),
+                    "tid": r["tid"],
+                    "cells": json.loads(r["cells_json"]),
+                    "valor_bruto": round(float(r["valor_bruto"]), 2),
+                    "status": r["status"],
+                    "turno": r["turno"],
+                    "lancado_por": r["lancado_por"],
+                    "lancado_em": r["lancado_em"],
+                }
+                for r in sql_rows
+            ]
 
-            for r in sql_rows:
-                if status == "lancado" and r["status"] != "lancado":
-                    continue
-                if status == "pendente" and r["status"] != "pendente":
-                    continue
-                if shift in VALID_SHIFTS and r["turno"] != shift:
-                    continue
-
-                cells = json.loads(r["cells_json"])
-                if query_norm:
-                    hay = " ".join(
-                        [
-                            r["sale_date"],
-                            r["tid"],
-                            r["status"] or "",
-                            r["turno"] or "",
-                            r["lancado_por"] or "",
-                            *(str(c) for c in cells),
-                        ]
-                    ).lower()
-                    if query_norm not in hay:
-                        continue
-
-                total_matched += 1
-                v = round(float(r["valor_bruto"]), 2)
-                total_valor += v
-                if r["status"] == "lancado":
-                    done_count += 1
-                else:
-                    pending_count += 1
-
-                if len(results) < safe_limit:
-                    results.append(
-                        {
-                            "sale_date": r["sale_date"],
-                            "headers": json.loads(r["headers_json"]),
-                            "tid": r["tid"],
-                            "cells": cells,
-                            "valor_bruto": v,
-                            "status": r["status"],
-                            "turno": r["turno"],
-                            "lancado_por": r["lancado_por"],
-                            "lancado_em": r["lancado_em"],
-                        }
-                    )
-
+            total_matched = int(agg["total_matched"])
             return {
                 "results": results,
                 "total_matched": total_matched,
                 "truncated": total_matched > len(results),
-                "total_valor": round(total_valor, 2),
-                "done_count": done_count,
-                "pending_count": pending_count,
+                "total_valor": round(float(agg["total_valor"]), 2),
+                "done_count": int(agg["done_count"]),
+                "pending_count": int(agg["pending_count"]),
             }
