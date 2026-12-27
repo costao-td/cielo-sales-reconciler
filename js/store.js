@@ -4,7 +4,25 @@
   const CieloApp = (global.CieloApp = global.CieloApp || {});
   const LOCAL_STORAGE_KEY = "cielo_frontdesk_today_v2";
   const LOCAL_HISTORY_KEY = "cielo_frontdesk_history_v1";
+  const SHIFT_TOKEN_KEY = "cielo_shift_token_v1";
   const DEFAULT_RESET_HOUR = 6;
+
+  function getStoredToken() {
+    try {
+      return sessionStorage.getItem(SHIFT_TOKEN_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function setStoredToken(token) {
+    try {
+      if (token) sessionStorage.setItem(SHIFT_TOKEN_KEY, token);
+      else sessionStorage.removeItem(SHIFT_TOKEN_KEY);
+    } catch (_) {
+      // ignora erro de storage
+    }
+  }
 
   function normHeader(name) {
     return String(name || "")
@@ -59,16 +77,61 @@
   // ---- Adaptador HTTP (Backend Python SQLite WAL) ----
   function createApiStore() {
     async function requestJson(url, options) {
-      const res = await fetch(url, options);
+      const opts = Object.assign({}, options || {});
+      const headers = Object.assign({}, opts.headers || {});
+      const token = getStoredToken();
+      if (token) {
+        headers["X-Shift-Token"] = token;
+      }
+      opts.headers = headers;
+
+      const res = await fetch(url, opts);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || `Erro HTTP ${res.status}`);
+        const err = new Error(data.error || `Erro HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
       }
       return data;
     }
 
     return {
       mode: "api",
+      getShiftToken: getStoredToken,
+      setShiftToken: setStoredToken,
+      async getShiftContext() {
+        return requestJson("/api/shift/context");
+      },
+      async unlockShift(pin, action) {
+        const body = action ? { pin, action } : { pin };
+        const res = await requestJson("/api/shift/unlock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (res.token) setStoredToken(res.token);
+        return res;
+      },
+      async lockShift() {
+        const res = await requestJson("/api/shift/lock", { method: "POST" });
+        setStoredToken("");
+        return res;
+      },
+      async listStations() {
+        return requestJson("/api/stations");
+      },
+      async saveStation(payload) {
+        return requestJson("/api/stations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      },
+      async deleteStation(ip) {
+        return requestJson(`/api/stations/${encodeURIComponent(ip)}`, {
+          method: "DELETE",
+        });
+      },
       async getToday(sinceVersion, sinceDay) {
         const params = new URLSearchParams();
         if (sinceVersion !== undefined && sinceVersion !== null) {
@@ -273,6 +336,38 @@
 
     return {
       mode: "local",
+      getShiftToken: () => "",
+      setShiftToken: () => {},
+      async getShiftContext() {
+        return {
+          enabled: false,
+          client_ip: "local",
+          station: null,
+          default_shift: "Faturamento",
+          active_shift: "Faturamento",
+          role: "open",
+          can_switch_freely: true,
+          can_override_locks: true,
+          can_manage_stations: false,
+          available_shifts: ["Faturamento", "Recepção"],
+          expires_at: null,
+        };
+      },
+      async unlockShift() {
+        return { token: null, context: await this.getShiftContext() };
+      },
+      async lockShift() {
+        return { context: await this.getShiftContext() };
+      },
+      async listStations() {
+        return { client_ip: "local", default_shift: "Recepção", available_shifts: ["Faturamento", "Recepção"], stations: [] };
+      },
+      async saveStation() {
+        throw new Error("Gerenciamento de estações disponível apenas com servidor ativo.");
+      },
+      async deleteStation() {
+        throw new Error("Gerenciamento de estações disponível apenas com servidor ativo.");
+      },
       async getToday(sinceVersion, sinceDay) {
         const day = readDay();
         const curVersion = day.version || 0;

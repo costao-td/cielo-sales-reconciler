@@ -229,7 +229,7 @@ body {
   padding: 0 4px;
 }
 
-.shift-toggle {
+.smart-shift-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -237,6 +237,113 @@ body {
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
+}
+
+.direct-shift-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.smart-access-btn {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: background 0.15s;
+}
+
+.smart-access-btn:hover {
+  background: var(--surface-elevated);
+}
+
+.pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+.smart-pill-tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--primary);
+}
+
+.smart-pill-tag.tag-admin {
+  color: var(--success);
+  border-color: var(--success-border);
+}
+
+.smart-pill-tag.tag-supervisor {
+  color: var(--warning);
+  border-color: var(--warning-border);
+}
+
+.pill-caret {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.smart-lock-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.smart-lock-btn:hover {
+  background: var(--warning-soft);
+}
+
+.btn-icon-only {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btn-icon-only:hover {
+  background: var(--surface-subtle);
+}
+
+.pin-code-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 0.25em;
+}
+
+.modal-reset-row {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .shift-btn {
@@ -562,6 +669,199 @@ body {
   padding: 7px 12px;
   font-size: 12px;
   border-radius: 12px;
+}
+
+.btn-warning-soft {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: var(--warning-border);
+}
+
+.btn-warning-soft:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.role-pill.role-admin {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.role-pill.role-supervisor {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.chk-btn.locked {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+  color: var(--text-muted);
+  cursor: not-allowed;
+  font-size: 12px;
+}
+
+/* ---- Modal de Acesso & Estações ---- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-panel {
+  width: 100%;
+  max-width: 560px;
+  max-height: 86vh;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-header h2 {
+  margin: 0 0 3px;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.modal-body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.access-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.text-input {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.text-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  background: var(--surface-elevated);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+
+.pin-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.pin-input-row .text-input {
+  flex: 1;
+}
+
+.pin-error {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.stations-section {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.stations-head h3 {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.station-form {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1.2fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.stations-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.station-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+
+.station-row-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.station-ip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .station-form {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ---- Banner de Mesclagem ---- */

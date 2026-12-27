@@ -13,6 +13,18 @@
   let todayData = null;
   let historyDayData = null;
   let historyDaysList = [];
+  let shiftContext = {
+    enabled: false,
+    client_ip: "local",
+    station: null,
+    default_shift: "Faturamento",
+    active_shift: "Faturamento",
+    role: "open",
+    can_switch_freely: true,
+    can_override_locks: true,
+    can_manage_stations: false,
+    available_shifts: ["Faturamento", "Recepção"],
+  };
 
   let currentShift = "Faturamento";
   let currentTheme = "light";
@@ -33,9 +45,13 @@
       "syncBadge",
       "syncText",
       "dayBadgeLabel",
+      "directShiftToggle",
+      "btnSmartAccess",
+      "smartPillText",
+      "smartPillTag",
+      "btnLockShift",
       "btnTheme",
       "themeIcon",
-      "themeLabel",
       "tabToday",
       "tabHistory",
       "historyCountBadge",
@@ -90,6 +106,23 @@
       "importLogBar",
       "dropOverlay",
       "dropOverlaySub",
+      "accessModal",
+      "accessStationInfo",
+      "btnCloseAccess",
+      "pinUnlockForm",
+      "pinInput",
+      "btnSubmitPin",
+      "pinErrorMsg",
+      "modalResetRow",
+      "modalCurrentMode",
+      "btnModalLock",
+      "stationsAdminSection",
+      "stationForm",
+      "stationIpInput",
+      "stationShiftSelect",
+      "stationLabelInput",
+      "btnSaveStation",
+      "stationsList",
       "toast",
       "toastIcon",
       "toastText",
@@ -163,11 +196,9 @@
     }
     if (currentTheme === "dark") {
       els.themeIcon.textContent = "☀️";
-      els.themeLabel.textContent = "Claro";
       els.btnTheme.title = "Mudar para tema claro";
     } else {
       els.themeIcon.textContent = "🌙";
-      els.themeLabel.textContent = "Escuro";
       els.btnTheme.title = "Mudar para tema escuro";
     }
   }
@@ -186,18 +217,154 @@
 
   function setShift(shift, announce) {
     currentShift = shift === "Recepção" ? "Recepção" : "Faturamento";
-    try {
-      localStorage.setItem(SHIFT_STORAGE_KEY, currentShift);
-    } catch (_) {
-      // ignora erro de storage
+    if (!shiftContext.enabled) {
+      try {
+        localStorage.setItem(SHIFT_STORAGE_KEY, currentShift);
+      } catch (_) {
+        // ignora erro de storage
+      }
     }
-    document.querySelectorAll(".shift-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.shift === currentShift);
-    });
-    els.activeShiftInline.textContent = currentShift;
+    renderShiftControls();
     if (announce) {
       showToast(`Turno ativo: ${currentShift}`, "success");
     }
+  }
+
+  function renderShiftControls() {
+    const lockedMode = Boolean(shiftContext.enabled);
+    const canSwitchFreely = !lockedMode || Boolean(shiftContext.can_switch_freely);
+    const role = shiftContext.role;
+    const isAdmin = lockedMode && role === "admin";
+    const isSup = lockedMode && role === "supervisor";
+    const isElevated = lockedMode && (isAdmin || isSup || role === "shift_override");
+
+    // Botões diretos: visíveis no modo livre (sem shift_config) ou no Modo Admin
+    els.directShiftToggle.classList.toggle("hidden", lockedMode && !canSwitchFreely);
+    document.querySelectorAll(".shift-btn").forEach((btn) => {
+      const btnShift = btn.dataset.shift;
+      btn.classList.toggle("active", btnShift === currentShift);
+      btn.textContent = btnShift;
+      btn.title = `Turno ${btnShift}`;
+    });
+
+    // Pílula compacta: visível quando travas por IP/PIN estão ativas
+    els.btnSmartAccess.classList.toggle("hidden", !lockedMode);
+    els.smartPillText.textContent = isAdmin ? "Admin" : currentShift;
+
+    els.smartPillTag.classList.remove("hidden", "tag-admin", "tag-supervisor");
+    if (isAdmin) {
+      els.smartPillTag.textContent = "Modo Livre";
+      els.smartPillTag.classList.add("tag-admin");
+    } else if (isSup) {
+      els.smartPillTag.textContent = "Supervisor";
+      els.smartPillTag.classList.add("tag-supervisor");
+    } else if (role === "shift_override") {
+      els.smartPillTag.textContent = "PIN";
+    } else {
+      els.smartPillTag.classList.add("hidden");
+    }
+
+    els.btnLockShift.classList.toggle("hidden", !isElevated);
+    els.activeShiftInline.textContent = currentShift;
+  }
+
+  function applyShiftContext(ctx) {
+    if (!ctx) return;
+    shiftContext = ctx;
+    if (ctx.enabled) {
+      currentShift = ctx.active_shift || ctx.default_shift || "Recepção";
+    }
+    renderShiftControls();
+    renderWorkspace();
+  }
+
+  async function refreshShiftContext() {
+    try {
+      const ctx = await store.getShiftContext();
+      applyShiftContext(ctx);
+    } catch (_) {
+      // mantém contexto atual
+    }
+  }
+
+  async function loadStationsInModal() {
+    const utils = CieloApp.utils;
+    if (!shiftContext.can_manage_stations) {
+      els.stationsAdminSection.classList.add("hidden");
+      return;
+    }
+
+    els.stationsAdminSection.classList.remove("hidden");
+    if (!els.stationIpInput.value.trim() && shiftContext.client_ip) {
+      els.stationIpInput.value = shiftContext.client_ip;
+    }
+
+    try {
+      const data = await store.listStations();
+      const stations = data.stations || [];
+      if (stations.length === 0) {
+        els.stationsList.innerHTML =
+          '<p class="muted-text">Nenhuma estação cadastrada ainda. Use o formulário acima para associar este IP a um perfil.</p>';
+        return;
+      }
+
+      els.stationsList.innerHTML = stations
+        .map((st) => {
+          const isThisPc = st.ip === shiftContext.client_ip;
+          return `
+            <div class="station-row">
+              <div class="station-row-info">
+                <span class="station-ip">${utils.escapeHtml(st.ip)}</span>
+                <span class="status-badge badge-new">${utils.escapeHtml(st.shift)}</span>
+                ${st.label ? `<span>${utils.escapeHtml(st.label)}</span>` : ""}
+                ${isThisPc ? '<span class="muted-text">(este PC)</span>' : ""}
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-delete-station-ip="${utils.escapeHtml(st.ip)}" title="Remover estação">×</button>
+            </div>
+          `;
+        })
+        .join("");
+    } catch (err) {
+      els.stationsList.innerHTML = `<p class="pin-error">${utils.escapeHtml(err.message || "Erro ao carregar estações.")}</p>`;
+    }
+  }
+
+  async function openAccessModal() {
+    const stationLabel = shiftContext.station
+      ? `${shiftContext.station.shift}${shiftContext.station.label ? " · " + shiftContext.station.label : ""}`
+      : `Não cadastrado (padrão: ${shiftContext.default_shift})`;
+    els.accessStationInfo.textContent = `IP ${shiftContext.client_ip} · Perfil do IP: ${stationLabel}`;
+
+    const role = shiftContext.role;
+    const isElevated =
+      Boolean(shiftContext.enabled) &&
+      (role === "admin" || role === "supervisor" || role === "shift_override");
+    els.modalResetRow.classList.toggle("hidden", !isElevated);
+    if (isElevated) {
+      els.modalCurrentMode.textContent =
+        role === "admin"
+          ? "Ativo: Admin (Modo Livre)"
+          : role === "supervisor"
+            ? `Ativo: Supervisor (${currentShift})`
+            : `Ativo: Turno ${currentShift} (PIN)`;
+    }
+
+    els.pinInput.value = "";
+    els.pinErrorMsg.classList.add("hidden");
+    els.stationIpInput.value = shiftContext.client_ip || "";
+    els.stationShiftSelect.value =
+      (shiftContext.station && shiftContext.station.shift) || shiftContext.active_shift || "Faturamento";
+    els.stationLabelInput.value = (shiftContext.station && shiftContext.station.label) || "";
+
+    els.accessModal.classList.remove("hidden");
+    await loadStationsInModal();
+    els.pinInput.focus();
+  }
+
+  function closeAccessModal() {
+    els.accessModal.classList.add("hidden");
+    els.pinInput.value = "";
+    els.pinErrorMsg.classList.add("hidden");
   }
 
   function getValorBrutoColIdx(headers) {
@@ -393,6 +560,13 @@
       const parts = [];
       visibleRows.forEach((row) => {
         const isDone = row.status === "lancado";
+        const isLockedByOtherShift =
+          Boolean(shiftContext.enabled) &&
+          isDone &&
+          Boolean(row.turno) &&
+          row.turno !== currentShift &&
+          !shiftContext.can_override_locks;
+
         const isNewlyAdded =
           !inHistory &&
           !isDone &&
@@ -401,7 +575,11 @@
           (day.imports || []).length > 1;
 
         let tr = `<tr data-tid="${utils.escapeHtml(row.tid)}" class="${isDone ? "done" : ""}">`;
-        tr += `<td class="chk-col"><button type="button" class="chk-btn ${isDone ? "checked" : ""}" aria-label="${isDone ? "Desmarcar lançamento" : "Marcar como lançado"}" title="${isDone ? "Desmarcar lançamento" : "Marcar como lançado (" + utils.escapeHtml(currentShift) + ")"}">${isDone ? "✓" : ""}</button></td>`;
+        if (isLockedByOtherShift) {
+          tr += `<td class="chk-col"><button type="button" class="chk-btn locked" data-locked-owner="${utils.escapeHtml(row.turno)}" aria-label="Bloqueado pelo turno ${utils.escapeHtml(row.turno)}" title="Lançado por ${utils.escapeHtml(row.turno)} — somente ${utils.escapeHtml(row.turno)}, Supervisor ou Admin podem alterar">🔒</button></td>`;
+        } else {
+          tr += `<td class="chk-col"><button type="button" class="chk-btn ${isDone ? "checked" : ""}" aria-label="${isDone ? "Desmarcar lançamento" : "Marcar como lançado"}" title="${isDone ? "Desmarcar lançamento" : "Marcar como lançado (" + utils.escapeHtml(currentShift) + ")"}">${isDone ? "✓" : ""}</button></td>`;
+        }
 
         headers.forEach((_, colIdx) => {
           const rawVal = row.cells && colIdx < row.cells.length ? row.cells[colIdx] : "";
@@ -1005,7 +1183,106 @@
 
   function bindEvents() {
     document.querySelectorAll(".shift-btn").forEach((btn) => {
-      btn.addEventListener("click", () => setShift(btn.dataset.shift, true));
+      btn.addEventListener("click", () => {
+        const targetShift = btn.dataset.shift;
+        if (targetShift === currentShift) return;
+        if (shiftContext.enabled && !shiftContext.can_switch_freely) {
+          openAccessModal();
+          return;
+        }
+        setShift(targetShift, true);
+        renderWorkspace();
+      });
+    });
+
+    els.btnSmartAccess.addEventListener("click", openAccessModal);
+    els.btnCloseAccess.addEventListener("click", closeAccessModal);
+    els.accessModal.addEventListener("click", (ev) => {
+      if (ev.target === els.accessModal) closeAccessModal();
+    });
+
+    const handleLockToDefault = async () => {
+      try {
+        const res = await store.lockShift();
+        applyShiftContext(res.context);
+        closeAccessModal();
+        showToast(`Travado no turno padrão (${currentShift})`, "success");
+      } catch (err) {
+        showToast(err.message || "Erro ao travar turno.", "error");
+      }
+    };
+    els.btnLockShift.addEventListener("click", handleLockToDefault);
+    els.btnModalLock.addEventListener("click", handleLockToDefault);
+
+    els.pinUnlockForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const pin = els.pinInput.value.trim();
+      if (!pin) return;
+      els.btnSubmitPin.disabled = true;
+      els.pinErrorMsg.classList.add("hidden");
+      try {
+        const res = await store.unlockShift(pin);
+        applyShiftContext(res.context);
+        els.pinInput.value = "";
+        if (res.matched === "admin" || res.matched === "supervisor") {
+          await openAccessModal();
+          showToast(
+            res.matched === "admin"
+              ? "Modo Livre (Admin) ativado!"
+              : "Modo Supervisor ativado!",
+            "success"
+          );
+        } else {
+          closeAccessModal();
+          showToast(`Turno alterado para ${currentShift}`, "success");
+        }
+      } catch (err) {
+        els.pinErrorMsg.textContent = err.message || "PIN incorreto.";
+        els.pinErrorMsg.classList.remove("hidden");
+        els.pinInput.select();
+      } finally {
+        els.btnSubmitPin.disabled = false;
+      }
+    });
+
+    els.stationForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const ip = els.stationIpInput.value.trim();
+      const shift = els.stationShiftSelect.value;
+      const label = els.stationLabelInput.value.trim();
+      if (!ip) return;
+      els.btnSaveStation.disabled = true;
+      try {
+        const res = await store.saveStation({ ip, shift, label });
+        if (res.context) applyShiftContext(res.context);
+        await loadStationsInModal();
+        showToast(`Estação ${ip} salva como ${shift}!`, "success");
+      } catch (err) {
+        showToast(err.message || "Erro ao salvar estação.", "error");
+      } finally {
+        els.btnSaveStation.disabled = false;
+      }
+    });
+
+    els.stationsList.addEventListener("click", async (ev) => {
+      const delBtn = ev.target.closest("[data-delete-station-ip]");
+      if (!delBtn) return;
+      const ip = delBtn.getAttribute("data-delete-station-ip");
+      if (!ip) return;
+      try {
+        const res = await store.deleteStation(ip);
+        if (res.context) applyShiftContext(res.context);
+        await loadStationsInModal();
+        showToast(`Estação ${ip} removida.`);
+      } catch (err) {
+        showToast(err.message || "Erro ao remover estação.", "error");
+      }
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !els.accessModal.classList.contains("hidden")) {
+        closeAccessModal();
+      }
     });
 
     els.btnTheme.addEventListener("click", () => {
@@ -1096,6 +1373,14 @@
     els.tableBody.addEventListener("click", async (ev) => {
       const chkBtn = ev.target.closest(".chk-btn");
       if (chkBtn) {
+        if (chkBtn.classList.contains("locked")) {
+          const owner = chkBtn.getAttribute("data-locked-owner") || "outro turno";
+          showToast(
+            `Lançado por ${owner}. Somente ${owner}, Supervisor ou Admin podem alterar.`,
+            "error"
+          );
+          return;
+        }
         const tr = chkBtn.closest("tr");
         if (tr && tr.dataset.tid) {
           await handleToggleRow(tr.dataset.tid);
@@ -1131,6 +1416,7 @@
     bindEvents();
 
     store = await CieloApp.store.initStore();
+    await refreshShiftContext();
     await Promise.all([
       loadToday({ silent: false, useSinceVersion: false }),
       refreshHistoryCount(),

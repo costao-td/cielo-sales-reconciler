@@ -39,16 +39,31 @@
           </div>
         </div>
 
-        <!-- Seletor de Turno + Tema -->
+        <!-- Controles enxutos no topo direito: Pílula de Turno/Acesso + Ícone de Tema -->
         <div class="header-controls">
-          <div class="shift-toggle" role="group" aria-label="Seletor de Turno">
-            <span class="control-label">Turno:</span>
-            <button type="button" class="shift-btn" data-shift="Faturamento">Faturamento</button>
-            <button type="button" class="shift-btn" data-shift="Recepção">Recepção</button>
+          <div class="smart-shift-pill" role="group" aria-label="Turno e controle de acesso">
+            <!-- Botões diretos (visíveis no modo livre / Admin) -->
+            <div id="directShiftToggle" class="direct-shift-group">
+              <button type="button" class="shift-btn" data-shift="Faturamento">Faturamento</button>
+              <button type="button" class="shift-btn" data-shift="Recepção">Recepção</button>
+            </div>
+
+            <!-- Pílula compacta clicável (visível quando travas por IP/PIN estão ativas) -->
+            <button type="button" id="btnSmartAccess" class="smart-access-btn hidden" title="Trocar turno ou acessar com PIN">
+              <span class="pill-dot"></span>
+              <span id="smartPillText">Faturamento</span>
+              <span id="smartPillTag" class="smart-pill-tag hidden"></span>
+              <span class="pill-caret" aria-hidden="true">▾</span>
+            </button>
+
+            <!-- Botão discreto de travar (só aparece quando em modo elevado) -->
+            <button type="button" id="btnLockShift" class="smart-lock-btn hidden" title="Voltar ao padrão desta máquina" aria-label="Voltar ao padrão desta máquina">
+              🔒
+            </button>
           </div>
-          <button type="button" id="btnTheme" class="btn btn-secondary btn-theme" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro">
+
+          <button type="button" id="btnTheme" class="btn-icon-only" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro">
             <span id="themeIcon" aria-hidden="true">🌙</span>
-            <span id="themeLabel">Escuro</span>
           </button>
         </div>
       </div>
@@ -307,6 +322,69 @@
       <div class="drop-overlay-icon" aria-hidden="true">📥</div>
       <div class="drop-overlay-title">Solte a planilha Cielo aqui</div>
       <div id="dropOverlaySub" class="drop-overlay-sub">Arquivos .xlsx ou .xls — mesclagem automática por TID</div>
+    </div>
+  </div>
+
+  <!-- Modal: Acesso por PIN (campo único) & Gerenciamento de Estações -->
+  <div id="accessModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="accessModalTitle">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <div>
+          <h2 id="accessModalTitle">Trocar Turno / Acesso</h2>
+          <p id="accessStationInfo" class="muted-text">Estação detectada...</p>
+        </div>
+        <button type="button" id="btnCloseAccess" class="btn btn-ghost btn-sm">Fechar</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Campo único de PIN (detecção automática do perfil no servidor) -->
+        <form id="pinUnlockForm" class="access-section">
+          <label class="field-label" for="pinInput">Digite seu PIN (Turno, Supervisor ou Admin)</label>
+          <div class="pin-input-row">
+            <input
+              type="password"
+              id="pinInput"
+              class="text-input pin-code-input"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              placeholder="••••"
+              required
+            >
+            <button type="submit" id="btnSubmitPin" class="btn btn-primary">Entrar</button>
+          </div>
+          <p id="pinErrorMsg" class="pin-error hidden"></p>
+        </form>
+
+        <!-- Barra de retorno ao padrão quando elevado -->
+        <div id="modalResetRow" class="modal-reset-row hidden">
+          <span id="modalCurrentMode" class="muted-text"></span>
+          <button type="button" id="btnModalLock" class="btn btn-warning-soft btn-sm">
+            🔒 Voltar ao padrão do PC
+          </button>
+        </div>
+
+        <!-- Gerenciador de Estações / IPs (visível apenas para Supervisor e Admin) -->
+        <div id="stationsAdminSection" class="access-section stations-section hidden">
+          <div class="stations-head">
+            <div>
+              <h3>Estações Cadastradas (IP → Perfil)</h3>
+              <p class="muted-text">Associe este computador ou outro IP da rede ao perfil desejado.</p>
+            </div>
+          </div>
+
+          <form id="stationForm" class="station-form">
+            <input type="text" id="stationIpInput" class="text-input" placeholder="IP (ex: 192.168.1.101)" required>
+            <select id="stationShiftSelect" class="select-input">
+              <option value="Faturamento">Faturamento</option>
+              <option value="Recepção">Recepção</option>
+            </select>
+            <input type="text" id="stationLabelInput" class="text-input" placeholder="Apelido (ex: Faturamento 01)">
+            <button type="submit" id="btnSaveStation" class="btn btn-success btn-sm">Salvar PC</button>
+          </form>
+
+          <div id="stationsList" class="stations-list"></div>
+        </div>
+      </div>
     </div>
   </div>
 
