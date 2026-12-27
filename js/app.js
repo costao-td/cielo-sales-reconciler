@@ -7,15 +7,24 @@
   const POLL_INTERVAL_MS = 4000;
 
   let store = null;
-  let currentDay = null;
+  let activeTab = "today"; // "today" | "history"
+  let selectedHistoryDate = null; // null (overview) | "YYYY-MM-DD" (detail)
+
+  let todayData = null;
+  let historyDayData = null;
+  let historyDaysList = [];
+
   let currentShift = "Faturamento";
   let currentTheme = "light";
   let currentFilter = "all";
   let searchQuery = "";
   let latestImportId = null;
+
+  let histSearchTimer = null;
   let pollTimer = null;
   let toastTimer = null;
   let isSyncing = false;
+  let dragDepth = 0;
 
   const els = {};
 
@@ -27,12 +36,32 @@
       "btnTheme",
       "themeIcon",
       "themeLabel",
+      "tabToday",
+      "tabHistory",
+      "historyCountBadge",
+      "workspaceActions",
       "fileInput",
       "btnImport",
       "btnImportLabel",
       "btnRefresh",
       "btnPrint",
       "btnExcel",
+      "historyOverviewSection",
+      "btnRefreshHistory",
+      "histGlobalSearch",
+      "histGlobalStatus",
+      "histGlobalShift",
+      "histSearchResultsCard",
+      "histSearchSummary",
+      "btnClearHistSearch",
+      "histSearchBody",
+      "historyEmptyState",
+      "historyDaysGrid",
+      "workspaceSection",
+      "historyDetailBanner",
+      "btnBackToHistory",
+      "historyDetailTitle",
+      "historyDetailSubtitle",
       "mergeBanner",
       "mergeFileMeta",
       "mergeStats",
@@ -59,6 +88,8 @@
       "tableHead",
       "tableBody",
       "importLogBar",
+      "dropOverlay",
+      "dropOverlaySub",
       "toast",
       "toastIcon",
       "toastText",
@@ -70,6 +101,17 @@
     ids.forEach((id) => {
       els[id] = document.getElementById(id);
     });
+  }
+
+  function isViewingHistoryDetail() {
+    return activeTab === "history" && Boolean(selectedHistoryDate);
+  }
+
+  function getActiveWorkspaceData() {
+    if (isViewingHistoryDetail()) {
+      return historyDayData;
+    }
+    return todayData || CieloApp.store.createEmptyDay();
   }
 
   function showToast(message, type) {
@@ -170,18 +212,93 @@
     );
   }
 
-  function renderAll() {
+  // =========================================================
+  // NAVEGAÇÃO ENTRE ABAS (CONFERÊNCIA DO DIA vs HISTÓRICO)
+  // =========================================================
+
+  function updateViewVisibility() {
+    const inHistoryOverview = activeTab === "history" && !selectedHistoryDate;
+    const inHistoryDetail = isViewingHistoryDetail();
+
+    els.tabToday.classList.toggle("active", activeTab === "today");
+    els.tabToday.setAttribute("aria-selected", activeTab === "today" ? "true" : "false");
+    els.tabHistory.classList.toggle("active", activeTab === "history");
+    els.tabHistory.setAttribute("aria-selected", activeTab === "history" ? "true" : "false");
+
+    els.historyOverviewSection.classList.toggle("hidden", !inHistoryOverview);
+    els.workspaceSection.classList.toggle("hidden", inHistoryOverview);
+    els.workspaceActions.classList.toggle("hidden", inHistoryOverview);
+    els.historyDetailBanner.classList.toggle("hidden", !inHistoryDetail);
+  }
+
+  async function switchTab(tab) {
+    activeTab = tab === "history" ? "history" : "today";
+    if (activeTab === "today") {
+      selectedHistoryDate = null;
+      historyDayData = null;
+      els.mergeBanner.classList.add("hidden");
+      updateViewVisibility();
+      await loadToday({ silent: false, useSinceVersion: false });
+      renderWorkspace();
+    } else {
+      selectedHistoryDate = null;
+      historyDayData = null;
+      els.mergeBanner.classList.add("hidden");
+      updateViewVisibility();
+      await loadHistoryOverview();
+    }
+  }
+
+  async function openHistoryDate(saleDate) {
+    activeTab = "history";
+    selectedHistoryDate = saleDate;
+    currentFilter = "all";
+    searchQuery = "";
+    els.searchInput.value = "";
+    els.mergeBanner.classList.add("hidden");
+    updateViewVisibility();
+    await loadHistoryDetail(saleDate, { silent: false, useSinceVersion: false });
+  }
+
+  async function backToHistoryOverview() {
+    selectedHistoryDate = null;
+    historyDayData = null;
+    els.mergeBanner.classList.add("hidden");
+    updateViewVisibility();
+    await loadHistoryOverview();
+  }
+
+  // =========================================================
+  // RENDERIZAÇÃO DA ÁREA DE TRABALHO (HOJE OU DETALHE HISTÓRICO)
+  // =========================================================
+
+  function renderWorkspace() {
     const utils = CieloApp.utils;
-    const day = currentDay || CieloApp.store.createEmptyDay();
+    const inHistory = isViewingHistoryDetail();
+    const day = getActiveWorkspaceData();
+    if (!day) return;
+
     const headers = day.headers || [];
     const rows = day.rows || [];
-    const dateBR = utils.formatDateBR(day.date);
+    const displayIsoDate = inHistory ? day.date : day.cielo_date || day.date;
+    const dateBR = utils.formatDateBR(displayIsoDate);
 
-    els.dayBadgeLabel.textContent = `Vendas do dia ${dateBR}`;
-    els.btnImportLabel.textContent =
-      rows.length > 0
-        ? "Atualizar / Mesclar Planilha (.xlsx)"
-        : "Importar Planilha (.xlsx / .xls)";
+    if (todayData && (todayData.cielo_date || todayData.date)) {
+      const topDate = utils.formatDateBR(todayData.cielo_date || todayData.date);
+      els.dayBadgeLabel.textContent = todayData.cielo_date
+        ? `Vendas Cielo de ${topDate}`
+        : `Vendas do dia ${topDate}`;
+    }
+
+    if (inHistory) {
+      els.historyDetailTitle.textContent = `Histórico — Vendas Cielo de ${dateBR}`;
+      els.btnImportLabel.textContent = "Atualizar / Mesclar Planilha (.xlsx)";
+    } else {
+      els.btnImportLabel.textContent =
+        rows.length > 0
+          ? "Atualizar / Mesclar Planilha (.xlsx)"
+          : "Importar Planilha (.xlsx / .xls)";
+    }
 
     let totalBruto = 0;
     let totalLancado = 0;
@@ -211,7 +328,8 @@
 
     els.kpiTotalCount.textContent = `${totalCount} venda${totalCount === 1 ? "" : "s"}`;
     els.kpiTotalValue.textContent = utils.formatBRL(totalBruto);
-    els.kpiDayInfo.textContent = `Dia ${dateBR}`;
+    els.kpiDayInfo.textContent =
+      inHistory || day.cielo_date ? `Data Cielo: ${dateBR}` : `Dia ${dateBR}`;
     els.kpiIgnoredInfo.textContent =
       day.ignored_count > 0
         ? `${day.ignored_count} res/PAY filtrada${day.ignored_count === 1 ? "" : "s"}`
@@ -276,6 +394,7 @@
       visibleRows.forEach((row) => {
         const isDone = row.status === "lancado";
         const isNewlyAdded =
+          !inHistory &&
           !isDone &&
           latestImportId !== null &&
           row.import_id === latestImportId &&
@@ -320,15 +439,141 @@
       els.tableBody.innerHTML = parts.join("");
     }
 
-    const imports = day.imports || [];
-    if (imports.length > 0) {
-      const last = imports[imports.length - 1];
+    if (inHistory) {
+      const updated = day.updated_at ? utils.formatDateTimeBR(day.updated_at) : "-";
+      const archived = day.archived_at ? utils.formatDateTimeBR(day.archived_at) : "-";
       els.importLogBar.innerHTML =
-        `<span>Última importação: <strong>${utils.escapeHtml(last.filename)}</strong> (${utils.escapeHtml(last.shift)} · ${utils.escapeHtml(utils.formatDateTimeBR(last.at))})</span>` +
-        `<span>Importações hoje: <strong>${imports.length}</strong></span>`;
+        `<span>Arquivado em: <strong>${utils.escapeHtml(archived)}</strong></span>` +
+        `<span>Última atualização: <strong>${utils.escapeHtml(updated)}</strong></span>`;
       els.importLogBar.classList.remove("hidden");
     } else {
-      els.importLogBar.classList.add("hidden");
+      const imports = day.imports || [];
+      if (imports.length > 0) {
+        const last = imports[imports.length - 1];
+        els.importLogBar.innerHTML =
+          `<span>Última importação: <strong>${utils.escapeHtml(last.filename)}</strong> (${utils.escapeHtml(last.shift)} · ${utils.escapeHtml(utils.formatDateTimeBR(last.at))})</span>` +
+          `<span>Importações hoje: <strong>${imports.length}</strong></span>`;
+        els.importLogBar.classList.remove("hidden");
+      } else {
+        els.importLogBar.classList.add("hidden");
+      }
+    }
+  }
+
+  // =========================================================
+  // RENDERIZAÇÃO DO HISTÓRICO (DATAS + BUSCA GLOBAL)
+  // =========================================================
+
+  function renderHistoryDaysGrid() {
+    const utils = CieloApp.utils;
+    els.historyCountBadge.textContent = String(historyDaysList.length);
+
+    if (historyDaysList.length === 0) {
+      els.historyEmptyState.classList.remove("hidden");
+      els.historyDaysGrid.innerHTML = "";
+      return;
+    }
+
+    els.historyEmptyState.classList.add("hidden");
+    els.historyDaysGrid.innerHTML = historyDaysList
+      .map((d) => {
+        const hasPending = d.pending_count > 0;
+        const badgeHtml = hasPending
+          ? `<span class="status-badge badge-pending">⚠ ${d.pending_count} pendente${d.pending_count === 1 ? "" : "s"}</span>`
+          : `<span class="status-badge badge-done">✓ Concluído</span>`;
+
+        return `
+          <article class="card history-day-card ${hasPending ? "has-pending" : "all-done"}" data-open-history-date="${utils.escapeHtml(d.date)}">
+            <div class="history-day-head">
+              <span class="history-day-date tabular-nums">📅 ${utils.escapeHtml(utils.formatDateBR(d.date))}</span>
+              ${badgeHtml}
+            </div>
+            <div class="history-day-totals">
+              <div>
+                <div class="muted-text">Valor Bruto</div>
+                <div class="history-day-bruto tabular-nums">${utils.escapeHtml(utils.formatBRL(d.total_bruto))}</div>
+              </div>
+              <div style="text-align:right">
+                <div class="muted-text">Lançado</div>
+                <div class="tabular-nums" style="font-weight:700;color:var(--success)">${utils.escapeHtml(utils.formatBRL(d.total_lancado))}</div>
+              </div>
+            </div>
+            <div class="history-day-meta tabular-nums">
+              <span>${d.done_count}/${d.total_count} lançadas</span>
+              <span>Fat: ${d.faturamento_count} · Rec: ${d.recepcao_count}</span>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  async function runGlobalHistorySearch() {
+    const utils = CieloApp.utils;
+    const q = els.histGlobalSearch.value.trim();
+    const status = els.histGlobalStatus.value;
+    const shift = els.histGlobalShift.value;
+
+    const isSearching = Boolean(q) || status !== "all" || shift !== "all";
+    if (!isSearching) {
+      els.histSearchResultsCard.classList.add("hidden");
+      return;
+    }
+
+    try {
+      const res = await store.searchHistory({ q, status, shift });
+      els.histSearchResultsCard.classList.remove("hidden");
+      els.histSearchSummary.innerHTML =
+        `<strong>${res.total_matched}</strong> venda(s) encontrada(s) · Total: <strong>${utils.escapeHtml(utils.formatBRL(res.total_valor))}</strong> (${res.done_count} lançadas · ${res.pending_count} pendentes)` +
+        (res.truncated ? " · exibindo os 200 primeiros" : "");
+
+      if (!res.results || res.results.length === 0) {
+        els.histSearchBody.innerHTML =
+          '<tr><td colspan="9" class="no-match-cell">Nenhuma venda encontrada no histórico para esses critérios.</td></tr>';
+        return;
+      }
+
+      els.histSearchBody.innerHTML = res.results
+        .map((r) => {
+          const isDone = r.status === "lancado";
+          const headers = r.headers || [];
+          const findCell = (candidates) => {
+            for (let i = 0; i < headers.length; i++) {
+              const nh = String(headers[i] || "").trim().toUpperCase();
+              if (candidates.includes(nh)) return r.cells[i] ?? "";
+            }
+            return "";
+          };
+
+          const hora = findCell(["HORA DA VENDA", "HORA"]);
+          const forma = findCell(["FORMA DE PAGAMENTO"]);
+          const parc = findCell(["QUANTIDADE TOTAL DE PARCELAS", "PARCELAS"]);
+          const bandeira = findCell(["BANDEIRA"]);
+          const valorDisplay = utils.formatValorCell(r.valor_bruto);
+          const valorCopy = utils.formatValorCopy(r.valor_bruto);
+          const dateBR = utils.formatDateBR(r.sale_date);
+
+          const badge = isDone
+            ? `<span class="status-badge badge-done">${utils.escapeHtml(r.turno || "Lançado")}${r.lancado_em ? ` <span class="badge-time">${utils.escapeHtml(utils.formatTimeShort(r.lancado_em))}</span>` : ""}</span>`
+            : '<span class="status-badge badge-pending">Pendente</span>';
+
+          return `
+            <tr class="${isDone ? "done" : ""}">
+              <td class="data-cell tabular-nums" data-copy="${utils.escapeHtml(dateBR)}" title="Clique para copiar">${utils.escapeHtml(dateBR)}</td>
+              <td class="data-cell tabular-nums" data-copy="${utils.escapeHtml(hora)}" title="Clique para copiar">${utils.escapeHtml(hora)}</td>
+              <td class="data-cell" data-copy="${utils.escapeHtml(forma)}" title="Clique para copiar">${utils.escapeHtml(forma)}</td>
+              <td class="data-cell tabular-nums" data-copy="${utils.escapeHtml(parc)}" title="Clique para copiar">${utils.escapeHtml(parc)}</td>
+              <td class="data-cell" data-copy="${utils.escapeHtml(bandeira)}" title="Clique para copiar">${utils.escapeHtml(bandeira)}</td>
+              <td class="data-cell cell-num" data-copy="${utils.escapeHtml(valorCopy)}" title="Clique para copiar">${utils.escapeHtml(valorDisplay)}</td>
+              <td class="data-cell cell-mono" data-copy="${utils.escapeHtml(r.tid)}" title="Clique para copiar">${utils.escapeHtml(r.tid)}</td>
+              <td>${badge}</td>
+              <td><button type="button" class="btn btn-secondary btn-sm" data-open-history-date="${utils.escapeHtml(r.sale_date)}">Abrir dia →</button></td>
+            </tr>
+          `;
+        })
+        .join("");
+    } catch (err) {
+      showToast(err.message || "Erro ao pesquisar no histórico.", "error");
     }
   }
 
@@ -336,10 +581,33 @@
     const utils = CieloApp.utils;
     els.mergeFileMeta.textContent = `${summary.filename} · Turno: ${summary.shift} · ${utils.formatDateTimeBR(summary.at)}`;
 
-    const items = [
-      `<span class="stat-added">+${summary.added} novo(s) TID(s) adicionado(s) como Pendente</span>`,
-      `<span class="stat-preserved"><strong>${summary.preserved_total}</strong> TID(s) preservado(s) intacto(s) (${summary.preserved_done} Lançado · ${summary.preserved_pending} Pendente)</span>`,
-    ];
+    const items = [];
+    const routed = Array.isArray(summary.routed_to_history) ? summary.routed_to_history : [];
+
+    if (summary.archived_previous_date) {
+      const prevBR = utils.formatDateBR(summary.archived_previous_date);
+      items.push(
+        `<span class="stat-preserved">📦 Dia anterior (<strong>${utils.escapeHtml(prevBR)}</strong>) salvo automaticamente no Histórico <button type="button" class="btn btn-secondary btn-sm" style="margin-left:6px" data-open-history-date="${utils.escapeHtml(summary.archived_previous_date)}">Ver ${utils.escapeHtml(prevBR)} →</button></span>`
+      );
+    }
+
+    if (routed.length > 0) {
+      routed.forEach((r) => {
+        const rBR = utils.formatDateBR(r.date);
+        items.push(
+          `<span class="stat-added">📚 Data anterior (<strong>${utils.escapeHtml(rBR)}</strong>) enviada direto para o Histórico (+${r.added} novo(s) · ${r.preserved_total} preservado(s)) <button type="button" class="btn btn-secondary btn-sm" style="margin-left:6px" data-open-history-date="${utils.escapeHtml(r.date)}">Abrir ${utils.escapeHtml(rBR)} →</button></span>`
+        );
+      });
+    }
+
+    if (routed.length === 0 || summary.added > 0 || summary.preserved_total > 0) {
+      if (routed.length === 0) {
+        items.push(
+          `<span class="stat-added">+${summary.added} novo(s) TID(s) adicionado(s) como Pendente</span>`,
+          `<span class="stat-preserved"><strong>${summary.preserved_total}</strong> TID(s) preservado(s) intacto(s) (${summary.preserved_done} Lançado · ${summary.preserved_pending} Pendente)</span>`
+        );
+      }
+    }
 
     if (summary.ignored_count > 0) {
       items.push(
@@ -356,11 +624,64 @@
     els.mergeBanner.classList.remove("hidden");
   }
 
+  // =========================================================
+  // CARREGAMENTO E SINCRONIZAÇÃO
+  // =========================================================
+
+  async function refreshHistoryCount() {
+    try {
+      historyDaysList = await store.listHistoryDays();
+      els.historyCountBadge.textContent = String(historyDaysList.length);
+    } catch (_) {
+      // mantém contador atual
+    }
+  }
+
+  async function loadHistoryOverview() {
+    try {
+      historyDaysList = await store.listHistoryDays();
+      renderHistoryDaysGrid();
+      await runGlobalHistorySearch();
+      if (store.mode === "api") setSyncStatus("online", "Online · Sincronizado");
+      else setSyncStatus("offline", "Modo Local (Navegador)");
+    } catch (err) {
+      setSyncStatus("error", "Sem conexão com servidor");
+      showToast(err.message || "Falha ao carregar histórico.", "error");
+    }
+  }
+
+  async function loadHistoryDetail(saleDate, options) {
+    const opts = options || {};
+    const silent = Boolean(opts.silent);
+    const sinceVersion =
+      opts.useSinceVersion && historyDayData && historyDayData.date === saleDate
+        ? historyDayData.version
+        : null;
+
+    if (isSyncing && silent) return;
+    isSyncing = true;
+    try {
+      const res = await store.getHistoryDay(saleDate, sinceVersion);
+      if (store.mode === "api") setSyncStatus("online", "Online · Sincronizado");
+      else setSyncStatus("offline", "Modo Local (Navegador)");
+
+      if (res.changed) {
+        historyDayData = res.day;
+        renderWorkspace();
+      }
+    } catch (err) {
+      setSyncStatus("error", "Sem conexão com servidor");
+      if (!silent) showToast(err.message || "Falha ao carregar data do histórico.", "error");
+    } finally {
+      isSyncing = false;
+    }
+  }
+
   async function loadToday(options) {
     const opts = options || {};
     const silent = Boolean(opts.silent);
-    const sinceVersion = opts.useSinceVersion && currentDay ? currentDay.version : null;
-    const sinceDay = opts.useSinceVersion && currentDay ? currentDay.date : null;
+    const sinceVersion = opts.useSinceVersion && todayData ? todayData.version : null;
+    const sinceDay = opts.useSinceVersion && todayData ? todayData.date : null;
 
     if (isSyncing && silent) return;
     isSyncing = true;
@@ -374,14 +695,16 @@
       }
 
       if (res.changed) {
-        const prevDate = currentDay ? currentDay.date : null;
-        currentDay = res.day || CieloApp.store.createEmptyDay(res.date);
-        // Se houve virada automática às 06:00, limpa também o banner da mesclagem anterior
-        if (prevDate && prevDate !== currentDay.date) {
+        const prevDate = todayData ? todayData.date : null;
+        todayData = res.day || CieloApp.store.createEmptyDay(res.date);
+        if (prevDate && prevDate !== todayData.date) {
           latestImportId = null;
           els.mergeBanner.classList.add("hidden");
+          await refreshHistoryCount();
         }
-        renderAll();
+        if (activeTab === "today") {
+          renderWorkspace();
+        }
       }
     } catch (err) {
       setSyncStatus("error", "Sem conexão com servidor");
@@ -408,22 +731,40 @@
         return;
       }
 
-      const result = await store.importRows({
+      const payload = {
         filename: file.name,
         shift: currentShift,
         headers: parsed.headers,
         rows: parsed.rows,
         ignored_count: parsed.ignoredCount,
-      });
+      };
 
-      currentDay = result.day;
-      const imports = currentDay.imports || [];
-      latestImportId = imports.length > 0 ? imports[imports.length - 1].id : null;
+      let result;
+      if (isViewingHistoryDetail()) {
+        result = await store.importHistoryRows(selectedHistoryDate, payload);
+        historyDayData = result.day;
+        await refreshHistoryCount();
+      } else {
+        result = await store.importRows(payload);
+        todayData = result.day;
+        const imports = todayData.imports || [];
+        latestImportId = imports.length > 0 ? imports[imports.length - 1].id : null;
+        await refreshHistoryCount();
+      }
 
-      renderAll();
+      renderWorkspace();
       showMergeSummary(result.summary);
 
-      if (result.summary.added > 0) {
+      const routed = Array.isArray(result.summary.routed_to_history)
+        ? result.summary.routed_to_history
+        : [];
+      if (routed.length > 0 && (!todayData || todayData.cielo_date !== routed[0].date)) {
+        const dBR = CieloApp.utils.formatDateBR(routed[0].date);
+        showToast(`Data ${dBR} enviada direto para o Histórico!`, "success");
+      } else if (result.summary.archived_previous_date) {
+        const prevBR = CieloApp.utils.formatDateBR(result.summary.archived_previous_date);
+        showToast(`Dia ${prevBR} arquivado no Histórico e novo dia carregado!`, "success");
+      } else if (result.summary.added > 0) {
         showToast(`+${result.summary.added} venda(s) adicionada(s)!`, "success");
       } else {
         showToast("Planilha conferida: nenhum TID novo — lançamentos preservados.", "success");
@@ -437,8 +778,11 @@
   }
 
   async function handleToggleRow(tid) {
-    if (!currentDay) return;
-    const row = (currentDay.rows || []).find(
+    const inHistory = isViewingHistoryDetail();
+    const targetData = getActiveWorkspaceData();
+    if (!targetData) return;
+
+    const row = (targetData.rows || []).find(
       (r) => String(r.tid).trim() === String(tid).trim()
     );
     if (!row) return;
@@ -453,34 +797,38 @@
     row.status = nextStatus;
     row.turno = nextStatus === "lancado" ? currentShift : null;
     row.lancado_em = nextStatus === "lancado" ? CieloApp.utils.nowISOLocal() : null;
-    renderAll();
+    renderWorkspace();
 
     try {
-      const res = await store.toggleItem(tid, nextStatus, currentShift);
+      const res = inHistory
+        ? await store.toggleHistoryItem(selectedHistoryDate, tid, nextStatus, currentShift)
+        : await store.toggleItem(tid, nextStatus, currentShift);
+
       if (res.item) {
         row.status = res.item.status;
         row.turno = res.item.turno;
         row.lancado_em = res.item.lancado_em;
       }
       if (typeof res.version === "number") {
-        currentDay.version = res.version;
+        targetData.version = res.version;
       }
       if (res.updated_at) {
-        currentDay.updated_at = res.updated_at;
+        targetData.updated_at = res.updated_at;
       }
-      renderAll();
+      renderWorkspace();
+      if (inHistory) refreshHistoryCount();
     } catch (err) {
       row.status = prevSnapshot.status;
       row.turno = prevSnapshot.turno;
       row.lancado_em = prevSnapshot.lancado_em;
-      renderAll();
+      renderWorkspace();
       showToast(err.message || "Erro ao salvar marcação.", "error");
     }
   }
 
   function prepareAndPrint() {
     const utils = CieloApp.utils;
-    const day = currentDay;
+    const day = getActiveWorkspaceData();
     if (!day || !day.rows || day.rows.length === 0) {
       showToast("Importe uma planilha antes de imprimir.", "error");
       return;
@@ -501,8 +849,9 @@
       return acc + (Number.isFinite(v) ? v : 0);
     }, 0);
 
+    const dateTag = day.date ? `Data ${utils.formatDateBR(day.date)} · ` : "";
     els.printMeta.textContent =
-      `Gerado em ${new Date().toLocaleString("pt-BR")} — ${doneRows.length} lançamento(s)`;
+      `${dateTag}Gerado em ${new Date().toLocaleString("pt-BR")} — ${doneRows.length} lançamento(s)`;
     els.printTotal.textContent = utils.formatBRL(totalDone);
 
     let headHtml = "<tr>";
@@ -542,23 +891,116 @@
     if (pollTimer) clearInterval(pollTimer);
     if (store.mode === "api") {
       pollTimer = setInterval(() => {
-        if (!document.hidden) {
+        if (document.hidden) return;
+        if (activeTab === "today") {
           loadToday({ silent: true, useSinceVersion: true });
+        } else if (isViewingHistoryDetail()) {
+          loadHistoryDetail(selectedHistoryDate, { silent: true, useSinceVersion: true });
         }
       }, POLL_INTERVAL_MS);
 
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) {
+        if (document.hidden) return;
+        if (activeTab === "today") {
           loadToday({ silent: true, useSinceVersion: true });
+        } else if (isViewingHistoryDetail()) {
+          loadHistoryDetail(selectedHistoryDate, { silent: true, useSinceVersion: true });
+        } else {
+          loadHistoryOverview();
         }
       });
     } else {
       global.addEventListener("storage", (ev) => {
-        if (ev.key === CieloApp.store.LOCAL_STORAGE_KEY) {
-          loadToday({ silent: true, useSinceVersion: false });
+        if (ev.key === CieloApp.store.LOCAL_STORAGE_KEY || ev.key === CieloApp.store.LOCAL_HISTORY_KEY) {
+          if (activeTab === "today") loadToday({ silent: true, useSinceVersion: false });
+          else if (isViewingHistoryDetail()) loadHistoryDetail(selectedHistoryDate, { silent: true, useSinceVersion: false });
+          else loadHistoryOverview();
         }
       });
     }
+  }
+
+  async function handleCellCopy(cell) {
+    const textToCopy = cell.getAttribute("data-copy") ?? cell.textContent;
+    cell.classList.remove("copy-flash");
+    void cell.offsetWidth;
+    cell.classList.add("copy-flash");
+    const ok = await CieloApp.utils.copyText(textToCopy);
+    if (ok) {
+      showToast(`Copiado: ${textToCopy}`, "success");
+    } else {
+      showToast("Não foi possível copiar automaticamente.", "error");
+    }
+  }
+
+  function isFileDragEvent(ev) {
+    const dt = ev.dataTransfer;
+    if (!dt || !dt.types) return false;
+    return Array.from(dt.types).includes("Files");
+  }
+
+  function showDropOverlay() {
+    if (isViewingHistoryDetail()) {
+      const dateBR = CieloApp.utils.formatDateBR(selectedHistoryDate);
+      els.dropOverlaySub.textContent = `Será mesclada no histórico de ${dateBR} (.xlsx ou .xls)`;
+    } else if (activeTab === "history") {
+      els.dropOverlaySub.textContent = "Abra 'Conferência do Dia' ou uma data do Histórico para importar";
+    } else {
+      els.dropOverlaySub.textContent = "Arquivos .xlsx ou .xls — mesclagem automática por TID";
+    }
+    els.dropOverlay.classList.remove("hidden");
+  }
+
+  function hideDropOverlay() {
+    dragDepth = 0;
+    els.dropOverlay.classList.add("hidden");
+  }
+
+  function bindDragAndDrop() {
+    global.addEventListener("dragenter", (ev) => {
+      if (!isFileDragEvent(ev)) return;
+      ev.preventDefault();
+      dragDepth++;
+      showDropOverlay();
+    });
+
+    global.addEventListener("dragover", (ev) => {
+      if (!isFileDragEvent(ev)) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+    });
+
+    global.addEventListener("dragleave", (ev) => {
+      if (!isFileDragEvent(ev)) return;
+      ev.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) {
+        hideDropOverlay();
+      }
+    });
+
+    global.addEventListener("drop", (ev) => {
+      if (!isFileDragEvent(ev)) return;
+      ev.preventDefault();
+      hideDropOverlay();
+
+      if (activeTab === "history" && !selectedHistoryDate) {
+        showToast("Abra 'Conferência do Dia' ou uma data do Histórico para soltar a planilha.", "error");
+        return;
+      }
+
+      const files = ev.dataTransfer && ev.dataTransfer.files;
+      if (!files || files.length === 0) return;
+
+      const file = files[0];
+      const lowerName = String(file.name || "").toLowerCase();
+      if (!lowerName.endsWith(".xlsx") && !lowerName.endsWith(".xls")) {
+        showToast("Formato inválido. Solte uma planilha .xlsx ou .xls da Cielo.", "error");
+        return;
+      }
+
+      handleFileImport(file);
+    });
   }
 
   function bindEvents() {
@@ -572,6 +1014,44 @@
       showToast(`Tema ${next === "dark" ? "escuro" : "claro"} ativado`);
     });
 
+    // Abas principais
+    els.tabToday.addEventListener("click", () => switchTab("today"));
+    els.tabHistory.addEventListener("click", () => switchTab("history"));
+    els.btnBackToHistory.addEventListener("click", backToHistoryOverview);
+    els.btnRefreshHistory.addEventListener("click", async () => {
+      await loadHistoryOverview();
+      showToast("Histórico atualizado", "success");
+    });
+
+    // Busca global no histórico
+    els.histGlobalSearch.addEventListener("input", () => {
+      clearTimeout(histSearchTimer);
+      histSearchTimer = setTimeout(runGlobalHistorySearch, 180);
+    });
+    els.histGlobalStatus.addEventListener("change", runGlobalHistorySearch);
+    els.histGlobalShift.addEventListener("change", runGlobalHistorySearch);
+    els.btnClearHistSearch.addEventListener("click", () => {
+      els.histGlobalSearch.value = "";
+      els.histGlobalStatus.value = "all";
+      els.histGlobalShift.value = "all";
+      els.histSearchResultsCard.classList.add("hidden");
+    });
+
+    // Abrir data clicando no card ou no botão da busca global
+    els.historyOverviewSection.addEventListener("click", async (ev) => {
+      const openEl = ev.target.closest("[data-open-history-date]");
+      if (openEl) {
+        const d = openEl.getAttribute("data-open-history-date");
+        if (d) await openHistoryDate(d);
+        return;
+      }
+      const cell = ev.target.closest("td.data-cell");
+      if (cell) {
+        await handleCellCopy(cell);
+      }
+    });
+
+    // Importar planilha (funciona tanto em Hoje quanto em uma data do Histórico)
     const triggerFilePicker = () => els.fileInput.click();
     els.btnImport.addEventListener("click", triggerFilePicker);
     els.btnEmptyImport.addEventListener("click", triggerFilePicker);
@@ -581,7 +1061,11 @@
     });
 
     els.btnRefresh.addEventListener("click", async () => {
-      await loadToday({ silent: false, useSinceVersion: false });
+      if (isViewingHistoryDetail()) {
+        await loadHistoryDetail(selectedHistoryDate, { silent: false, useSinceVersion: false });
+      } else {
+        await loadToday({ silent: false, useSinceVersion: false });
+      }
       showToast("Dados atualizados", "success");
     });
 
@@ -589,16 +1073,24 @@
       els.mergeBanner.classList.add("hidden");
     });
 
+    els.mergeStats.addEventListener("click", async (ev) => {
+      const openBtn = ev.target.closest("[data-open-history-date]");
+      if (openBtn) {
+        const d = openBtn.getAttribute("data-open-history-date");
+        if (d) await openHistoryDate(d);
+      }
+    });
+
     document.querySelectorAll(".filter-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         currentFilter = btn.dataset.filter;
-        renderAll();
+        renderWorkspace();
       });
     });
 
     els.searchInput.addEventListener("input", (ev) => {
       searchQuery = ev.target.value;
-      renderAll();
+      renderWorkspace();
     });
 
     els.tableBody.addEventListener("click", async (ev) => {
@@ -613,16 +1105,7 @@
 
       const cell = ev.target.closest("td.data-cell");
       if (cell) {
-        const textToCopy = cell.getAttribute("data-copy") ?? cell.textContent;
-        cell.classList.remove("copy-flash");
-        void cell.offsetWidth;
-        cell.classList.add("copy-flash");
-        const ok = await CieloApp.utils.copyText(textToCopy);
-        if (ok) {
-          showToast(`Copiado: ${textToCopy}`, "success");
-        } else {
-          showToast("Não foi possível copiar automaticamente.", "error");
-        }
+        await handleCellCopy(cell);
       }
     });
 
@@ -630,22 +1113,28 @@
 
     els.btnExcel.addEventListener("click", () => {
       try {
-        CieloApp.excel.exportBatchToExcel(currentDay);
+        CieloApp.excel.exportBatchToExcel(getActiveWorkspaceData());
         showToast("Planilha Excel exportada!", "success");
       } catch (err) {
         showToast(err.message || "Erro ao exportar Excel.", "error");
       }
     });
+
+    bindDragAndDrop();
   }
 
   async function bootstrap() {
     cacheElements();
     applyTheme(loadInitialTheme(), false);
     setShift(loadInitialShift(), false);
+    updateViewVisibility();
     bindEvents();
 
     store = await CieloApp.store.initStore();
-    await loadToday({ silent: false, useSinceVersion: false });
+    await Promise.all([
+      loadToday({ silent: false, useSinceVersion: false }),
+      refreshHistoryCount(),
+    ]);
     startSyncLoop();
   }
 

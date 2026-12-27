@@ -53,9 +53,22 @@
         </div>
       </div>
 
-      <!-- Barra de Ações -->
-      <div class="header-actions">
-        <div class="actions-left">
+      <!-- Navegação entre Conferência do Dia e Histórico -->
+      <div class="header-nav-bar">
+        <div class="nav-tabs" role="tablist" aria-label="Navegação principal">
+          <button type="button" id="tabToday" class="nav-tab active" role="tab" aria-selected="true" data-tab="today">
+            <span aria-hidden="true">📋</span>
+            <span>Conferência do Dia</span>
+          </button>
+          <button type="button" id="tabHistory" class="nav-tab" role="tab" aria-selected="false" data-tab="history">
+            <span aria-hidden="true">📚</span>
+            <span>Histórico</span>
+            <span id="historyCountBadge" class="mini-pill tabular-nums">0</span>
+          </button>
+        </div>
+
+        <!-- Ações da tela de trabalho (Conferência do Dia ou Detalhe de uma Data do Histórico) -->
+        <div id="workspaceActions" class="actions-bar">
           <input type="file" id="fileInput" accept=".xlsx,.xls" class="sr-only">
           <button type="button" id="btnImport" class="btn btn-primary">
             <span aria-hidden="true">📥</span>
@@ -65,9 +78,6 @@
             <span aria-hidden="true">🔄</span>
             <span>Atualizar</span>
           </button>
-        </div>
-
-        <div class="actions-right">
           <button type="button" id="btnPrint" class="btn btn-secondary">
             <span aria-hidden="true">🖨️</span>
             <span>Imprimir Relatório</span>
@@ -80,119 +90,224 @@
       </div>
     </header>
 
-    <!-- Banner de Resumo da Mesclagem por TID -->
-    <section id="mergeBanner" class="card merge-banner hidden" aria-live="polite">
-      <div class="merge-banner-body">
-        <div class="merge-banner-top">
-          <span class="merge-tag">Mesclagem por TID concluída</span>
-          <span id="mergeFileMeta" class="muted-text"></span>
-        </div>
-        <div id="mergeStats" class="merge-stats"></div>
-      </div>
-      <button type="button" id="btnCloseMergeBanner" class="btn btn-ghost btn-sm">Fechar</button>
-    </section>
-
-    <!-- Cards de Totais em Tempo Real -->
-    <section class="kpi-grid" aria-label="Totais em tempo real">
-      <!-- Valor Bruto Total -->
-      <article class="card kpi-card">
-        <div class="kpi-head">
-          <span class="kpi-label">Valor Bruto Total</span>
-          <span id="kpiTotalCount" class="kpi-meta tabular-nums">0 vendas</span>
-        </div>
-        <div id="kpiTotalValue" class="kpi-value tabular-nums">R$ 0,00</div>
-        <div class="kpi-foot">
-          <span id="kpiDayInfo">Vendas do dia</span>
-          <span id="kpiIgnoredInfo" class="tabular-nums"></span>
-        </div>
-      </article>
-
-      <!-- Total Lançado -->
-      <article class="card kpi-card kpi-success">
-        <div class="kpi-head">
-          <span class="kpi-label">Total Lançado</span>
-          <span id="kpiDoneCount" class="kpi-meta tabular-nums">0 / 0 (0%)</span>
-        </div>
-        <div id="kpiDoneValue" class="kpi-value tabular-nums">R$ 0,00</div>
-        <div class="kpi-progress-wrap">
-          <div class="progress-track">
-            <div id="kpiProgressBar" class="progress-fill" style="width: 0%"></div>
+    <!-- =========================================================
+         VISÃO 1: ÍNDICE DO HISTÓRICO (DATAS DA CIELO + BUSCA GLOBAL)
+         ========================================================= -->
+    <section id="historyOverviewSection" class="history-overview hidden">
+      <!-- Busca Global no Histórico -->
+      <div class="card history-search-bar">
+        <div class="history-search-top">
+          <div>
+            <h2>Histórico de Conferências (por data da Cielo)</h2>
+            <p class="muted-text">Salvo automaticamente às 06:00 com o resultado final do dia. Clique em uma data para consultar, editar pendências, imprimir ou exportar.</p>
           </div>
-          <div id="kpiShiftSplit" class="kpi-foot tabular-nums">
-            <span>Faturamento: <strong>0</strong></span>
-            <span>Recepção: <strong>0</strong></span>
+          <button type="button" id="btnRefreshHistory" class="btn btn-ghost btn-sm">
+            <span aria-hidden="true">🔄</span>
+            <span>Atualizar histórico</span>
+          </button>
+        </div>
+
+        <div class="history-search-controls">
+          <div class="search-wrap search-wrap-wide">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input
+              type="search"
+              id="histGlobalSearch"
+              class="search-input"
+              placeholder="Pesquisar em todo o histórico (TID, valor, bandeira, data, forma de pagamento...)"
+              autocomplete="off"
+            >
+          </div>
+
+          <select id="histGlobalStatus" class="select-input" aria-label="Filtrar status no histórico">
+            <option value="all">Todos os status</option>
+            <option value="pendente">Apenas Pendentes</option>
+            <option value="lancado">Apenas Lançados</option>
+          </select>
+
+          <select id="histGlobalShift" class="select-input" aria-label="Filtrar turno no histórico">
+            <option value="all">Todos os turnos</option>
+            <option value="Faturamento">Turno: Faturamento</option>
+            <option value="Recepção">Turno: Recepção</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Resultados da Busca Global (exibido quando há pesquisa/filtro ativo) -->
+      <div id="histSearchResultsCard" class="card table-card hidden">
+        <div class="hint-bar">
+          <span id="histSearchSummary"></span>
+          <button type="button" id="btnClearHistSearch" class="btn btn-ghost btn-sm">Limpar busca</button>
+        </div>
+        <div class="table-wrap">
+          <table class="sales-table">
+            <thead>
+              <tr>
+                <th>Data Cielo</th>
+                <th>Hora</th>
+                <th>Forma de pagamento</th>
+                <th>Parc.</th>
+                <th>Bandeira</th>
+                <th class="cell-num">Valor bruto</th>
+                <th>TID</th>
+                <th>Status</th>
+                <th>Ação</th>
+              </tr>
+            </thead>
+            <tbody id="histSearchBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Lista de Datas da Cielo Salvas -->
+      <div id="historyEmptyState" class="card empty-state hidden">
+        <div class="empty-icon" aria-hidden="true">🗓️</div>
+        <h2>Nenhuma data salva no histórico ainda</h2>
+        <p>Às <strong>06:00 da manhã</strong> do dia seguinte, o resultado final da conferência é arquivado automaticamente aqui usando a <strong>Data da venda da Cielo</strong>.</p>
+      </div>
+
+      <div id="historyDaysGrid" class="history-days-grid"></div>
+    </section>
+
+    <!-- =========================================================
+         VISÃO 2: ÁREA DE TRABALHO (CONFERÊNCIA DO DIA OU DATA DO HISTÓRICO)
+         ========================================================= -->
+    <div id="workspaceSection" class="workspace-section">
+
+      <!-- Barra de Contexto quando aberto em uma data do Histórico -->
+      <section id="historyDetailBanner" class="card history-detail-banner hidden">
+        <div class="history-detail-left">
+          <button type="button" id="btnBackToHistory" class="btn btn-secondary btn-sm">
+            ← Voltar às datas
+          </button>
+          <div>
+            <div class="history-detail-title" id="historyDetailTitle">Histórico — Vendas de --/--/----</div>
+            <p class="muted-text" id="historyDetailSubtitle">Modo editável: você pode regularizar pendências ou mesclar uma planilha atualizada.</p>
           </div>
         </div>
-      </article>
+        <span class="history-edit-pill">Editável</span>
+      </section>
 
-      <!-- Total Pendente -->
-      <article class="card kpi-card kpi-warning">
-        <div class="kpi-head">
-          <span class="kpi-label">Total Pendente</span>
-          <span id="kpiPendingCount" class="kpi-meta tabular-nums">0 pendentes</span>
+      <!-- Banner de Resumo da Mesclagem por TID -->
+      <section id="mergeBanner" class="card merge-banner hidden" aria-live="polite">
+        <div class="merge-banner-body">
+          <div class="merge-banner-top">
+            <span class="merge-tag">Mesclagem por TID concluída</span>
+            <span id="mergeFileMeta" class="muted-text"></span>
+          </div>
+          <div id="mergeStats" class="merge-stats"></div>
         </div>
-        <div id="kpiPendingValue" class="kpi-value tabular-nums">R$ 0,00</div>
-        <div class="kpi-foot">
-          <span>Lançando como: <strong id="activeShiftInline">Faturamento</strong></span>
-        </div>
-      </article>
-    </section>
+        <button type="button" id="btnCloseMergeBanner" class="btn btn-ghost btn-sm">Fechar</button>
+      </section>
 
-    <!-- Área da Tabela + Filtros + Busca -->
-    <section class="card table-card">
-      <div class="toolbar">
-        <div class="filter-pills" role="tablist" aria-label="Filtro por status">
-          <button type="button" class="filter-btn active" data-filter="all">
-            Todos <span id="cntAll" class="pill-count tabular-nums">0</span>
+      <!-- Cards de Totais em Tempo Real -->
+      <section class="kpi-grid" aria-label="Totais em tempo real">
+        <article class="card kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">Valor Bruto Total</span>
+            <span id="kpiTotalCount" class="kpi-meta tabular-nums">0 vendas</span>
+          </div>
+          <div id="kpiTotalValue" class="kpi-value tabular-nums">R$ 0,00</div>
+          <div class="kpi-foot">
+            <span id="kpiDayInfo">Vendas do dia</span>
+            <span id="kpiIgnoredInfo" class="tabular-nums"></span>
+          </div>
+        </article>
+
+        <article class="card kpi-card kpi-success">
+          <div class="kpi-head">
+            <span class="kpi-label">Total Lançado</span>
+            <span id="kpiDoneCount" class="kpi-meta tabular-nums">0 / 0 (0%)</span>
+          </div>
+          <div id="kpiDoneValue" class="kpi-value tabular-nums">R$ 0,00</div>
+          <div class="kpi-progress-wrap">
+            <div class="progress-track">
+              <div id="kpiProgressBar" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div id="kpiShiftSplit" class="kpi-foot tabular-nums">
+              <span>Faturamento: <strong>0</strong></span>
+              <span>Recepção: <strong>0</strong></span>
+            </div>
+          </div>
+        </article>
+
+        <article class="card kpi-card kpi-warning">
+          <div class="kpi-head">
+            <span class="kpi-label">Total Pendente</span>
+            <span id="kpiPendingCount" class="kpi-meta tabular-nums">0 pendentes</span>
+          </div>
+          <div id="kpiPendingValue" class="kpi-value tabular-nums">R$ 0,00</div>
+          <div class="kpi-foot">
+            <span>Lançando como: <strong id="activeShiftInline">Faturamento</strong></span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Área da Tabela + Filtros + Busca -->
+      <section class="card table-card">
+        <div class="toolbar">
+          <div class="filter-pills" role="tablist" aria-label="Filtro por status">
+            <button type="button" class="filter-btn active" data-filter="all">
+              Todos <span id="cntAll" class="pill-count tabular-nums">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-filter="pending">
+              Pendentes <span id="cntPending" class="pill-count tabular-nums">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-filter="done">
+              Lançados <span id="cntDone" class="pill-count tabular-nums">0</span>
+            </button>
+          </div>
+
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input
+              type="search"
+              id="searchInput"
+              class="search-input"
+              placeholder="Buscar TID, valor, bandeira, turno..."
+              autocomplete="off"
+            >
+          </div>
+        </div>
+
+        <div class="hint-bar">
+          <span>💡 Clique em qualquer célula para copiar com 1 clique · Marque o checkbox à esquerda ao lançar no sistema.</span>
+          <span id="visibleRowsNote" class="tabular-nums"></span>
+        </div>
+
+        <!-- Estado vazio -->
+        <div id="emptyState" class="empty-state">
+          <div class="empty-icon" aria-hidden="true">📂</div>
+          <h2>Nenhuma venda importada hoje</h2>
+          <p><strong>Arraste e solte</strong> o relatório da Cielo (<code>.xlsx</code> ou <code>.xls</code>) em qualquer lugar da tela ou clique no botão abaixo.</p>
+          <p class="empty-note">Novos uploads no mesmo dia mesclam automaticamente pelo <strong>TID</strong>, preservando tudo o que já foi lançado.</p>
+          <button type="button" id="btnEmptyImport" class="btn btn-primary">
+            <span aria-hidden="true">📥</span>
+            <span>Importar Planilha Cielo</span>
           </button>
-          <button type="button" class="filter-btn" data-filter="pending">
-            Pendentes <span id="cntPending" class="pill-count tabular-nums">0</span>
-          </button>
-          <button type="button" class="filter-btn" data-filter="done">
-            Lançados <span id="cntDone" class="pill-count tabular-nums">0</span>
-          </button>
         </div>
 
-        <div class="search-wrap">
-          <span class="search-icon" aria-hidden="true">🔍</span>
-          <input
-            type="search"
-            id="searchInput"
-            class="search-input"
-            placeholder="Buscar TID, valor, bandeira, turno..."
-            autocomplete="off"
-          >
+        <!-- Tabela -->
+        <div id="tableWrap" class="table-wrap hidden">
+          <table id="salesTable" class="sales-table">
+            <thead id="tableHead"></thead>
+            <tbody id="tableBody"></tbody>
+          </table>
         </div>
-      </div>
 
-      <div class="hint-bar">
-        <span>💡 Clique em qualquer célula para copiar com 1 clique · Marque o checkbox à esquerda ao lançar no sistema.</span>
-        <span id="visibleRowsNote" class="tabular-nums"></span>
-      </div>
+        <!-- Rodapé de auditoria -->
+        <div id="importLogBar" class="import-log-bar hidden"></div>
+      </section>
+    </div>
+  </div>
 
-      <!-- Estado vazio -->
-      <div id="emptyState" class="empty-state">
-        <div class="empty-icon" aria-hidden="true">📂</div>
-        <h2>Nenhuma venda importada hoje</h2>
-        <p>Importe o relatório da Cielo (<code>.xlsx</code> ou <code>.xls</code>) para iniciar a conferência do dia.</p>
-        <p class="empty-note">Novos uploads no mesmo dia mesclam automaticamente pelo <strong>TID</strong>, preservando tudo o que já foi lançado.</p>
-        <button type="button" id="btnEmptyImport" class="btn btn-primary">
-          <span aria-hidden="true">📥</span>
-          <span>Importar Planilha Cielo</span>
-        </button>
-      </div>
-
-      <!-- Tabela -->
-      <div id="tableWrap" class="table-wrap hidden">
-        <table id="salesTable" class="sales-table">
-          <thead id="tableHead"></thead>
-          <tbody id="tableBody"></tbody>
-        </table>
-      </div>
-
-      <!-- Rodapé de auditoria das importações do dia -->
-      <div id="importLogBar" class="import-log-bar hidden"></div>
-    </section>
+  <!-- Overlay de Arrastar e Soltar Planilha -->
+  <div id="dropOverlay" class="drop-overlay hidden no-print" aria-hidden="true">
+    <div class="drop-overlay-box">
+      <div class="drop-overlay-icon" aria-hidden="true">📥</div>
+      <div class="drop-overlay-title">Solte a planilha Cielo aqui</div>
+      <div id="dropOverlaySub" class="drop-overlay-sub">Arquivos .xlsx ou .xls — mesclagem automática por TID</div>
+    </div>
   </div>
 
   <!-- Toast de Feedback -->
