@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from backend.auth import ShiftAuthManager
 from backend.storage import (
     SqliteDayStore,
     business_day_for,
@@ -372,6 +373,227 @@ class TestWalHistoryAndApi(unittest.TestCase):
         ):
             st, _ = self._req("GET", blocked)
             self.assertIn(st, (403, 404))
+
+
+class TestShiftAuthAndStationLocks(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmpdir.name)
+        config = {
+            "enabled": True,
+            "default_shift": "Recepção",
+            "allow_localhost_faturamento": False,
+            "pins": {
+                "faturamento": "1111",
+                "recepcao": "2222",
+                "supervisor": "3333",
+                "admin": "9999",
+            },
+            "stations": [
+                {"ip": "192.168.1.101", "shift": "Faturamento", "label": "Fat 01"},
+                {"ip": "192.168.1.201", "shift": "Recepção", "label": "Rec 01"},
+            ],
+            "session_ttl_hours": 8,
+        }
+        (self.data_dir / "shift_config.json").write_text(
+            json.dumps(config, ensure_ascii=False), encoding="utf-8"
+        )
+        self.auth = ShiftAuthManager(self.data_dir)
+        self.store = SqliteDayStore(self.data_dir, reset_hour=6)
+        self.server = CieloHTTPServer(
+            ("127.0.0.1", 0),
+            store=self.store,
+            static_root=BASE_DIR,
+            auth=self.auth,
+        )
+        self.port = self.server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.store.close()
+        self.tmpdir.cleanup()
+
+    def _req(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        token: str | None = None,
+    ) -> tuple[int, dict]:
+        data = None
+        headers = {}
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        if token:
+            headers["X-Shift-Token"] = token
+        req = urllib.request.Request(
+            f"{self.base_url}{path}", data=data, headers=headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            try:
+                return err.code, json.loads(err.read().decode("utf-8"))
+            finally:
+                err.close()
+
+    def test_ip_default_shifts_and_pin_isolation(self) -> None:
+        # Registered Faturamento IP -> Faturamento
+        ctx_fat = self.auth.get_context("192.168.1.101")
+        self.assertEqual(ctx_fat["active_shift"], "Faturamento")
+        self.assertEqual(ctx_fat["role"], "standard")
+        self.assertFalse(ctx_fat["can_manage_stations"])
+
+        # Registered Recepção IP & unregistered external IP -> Recepção
+        ctx_rec = self.auth.get_context("192.168.1.201")
+        self.assertEqual(ctx_rec["active_shift"], "Recepção")
+        ctx_ext = self.auth.get_context("192.168.1.99")
+        self.assertEqual(ctx_ext["active_shift"], "Recepção")
+
+        # External PC cannot act as Faturamento without PIN
+        with self.assertRaises(PermissionError):
+            self.auth.authorize_action("192.168.1.99", requested_shift="Faturamento")
+
+        # External PC unlocks Faturamento using Faturamento PIN
+        unlocked = self.auth.unlock("192.168.1.99", action="faturamento", pin="1111")
+        token = unlocked["token"]
+        self.assertEqual(unlocked["context"]["active_shift"], "Faturamento")
+        authz = self.auth.authorize_action(
+            "192.168.1.99", requested_shift="Faturamento", token=token
+        )
+        self.assertEqual(authz["shift"], "Faturamento")
+        self.assertFalse(authz["allow_override"])
+
+        # Token is IP-bound: another IP cannot hijack it
+        with self.assertRaises(PermissionError):
+            self.auth.authorize_action(
+                "192.168.1.201", requested_shift="Faturamento", token=token
+            )
+
+    def test_ownership_lock_supervisor_stations_and_admin_free_mode(self) -> None:
+        # Localhost (127.0.0.1) is not registered and allow_localhost_faturamento=False -> defaults to Recepção
+        st, ctx = self._req("GET", "/api/shift/context")
+        self.assertEqual(st, 200)
+        self.assertTrue(ctx["enabled"])
+        self.assertEqual(ctx["active_shift"], "Recepção")
+
+        # Standard user cannot access station management
+        st_deny, _ = self._req("GET", "/api/stations")
+        self.assertEqual(st_deny, 403)
+
+        # Unlock Faturamento via single auto-detected PIN (no action dropdown needed!)
+        st_uf, uf = self._req("POST", "/api/shift/unlock", {"pin": "1111"})
+        self.assertEqual(st_uf, 200)
+        self.assertEqual(uf["matched"], "faturamento")
+        fat_token = uf["token"]
+
+        headers = ["Data da venda", "Valor bruto", "TID"]
+        self._req(
+            "POST",
+            "/api/today/import",
+            {
+                "filename": "cielo.xlsx",
+                "shift": "Faturamento",
+                "headers": headers,
+                "rows": [
+                    {"tid": "TID-LOCK-1", "cells": ["15/12/2026", 1000.0, "TID-LOCK-1"], "valor_bruto": 1000.0},
+                ],
+            },
+            token=fat_token,
+        )
+        st_l, _ = self._req(
+            "POST",
+            "/api/today/toggle",
+            {"tid": "TID-LOCK-1", "status": "lancado", "shift": "Faturamento"},
+            token=fat_token,
+        )
+        self.assertEqual(st_l, 200)
+
+        # Lock back to Recepção (default for 127.0.0.1) -> trying to unmark Faturamento's sale returns 403!
+        self._req("POST", "/api/shift/lock", token=fat_token)
+        st_forb, _ = self._req(
+            "POST",
+            "/api/today/toggle",
+            {"tid": "TID-LOCK-1", "status": "pendente", "shift": "Recepção"},
+        )
+        self.assertEqual(st_forb, 403)
+
+        # Wrong PIN returns 401
+        st_bad, _ = self._req("POST", "/api/shift/unlock", {"pin": "0000"})
+        self.assertEqual(st_bad, 401)
+
+        # Admin PIN does NOT silently match when a different explicit action is passed
+        st_mismatch, _ = self._req("POST", "/api/shift/unlock", {"action": "faturamento", "pin": "9999"})
+        self.assertEqual(st_mismatch, 401)
+
+        # Supervisor PIN auto-detected unlocks override AND station registration!
+        st_sup, sup = self._req("POST", "/api/shift/unlock", {"pin": "3333"})
+        self.assertEqual(st_sup, 200)
+        self.assertEqual(sup["matched"], "supervisor")
+        sup_token = sup["token"]
+        self.assertTrue(sup["context"]["can_override_locks"])
+        self.assertTrue(sup["context"]["can_manage_stations"])
+        self.assertFalse(sup["context"]["can_switch_freely"])
+
+        # Supervisor CAN unmark Faturamento's row even while in Recepção
+        st_unm, _ = self._req(
+            "POST",
+            "/api/today/toggle",
+            {"tid": "TID-LOCK-1", "status": "pendente", "shift": "Recepção"},
+            token=sup_token,
+        )
+        self.assertEqual(st_unm, 200)
+
+        # Supervisor CAN register this PC (or any IP) as Faturamento or Recepção (persisted to shift_config.json!)
+        st_add, add_res = self._req(
+            "POST",
+            "/api/stations",
+            {"ip": "127.0.0.1", "shift": "Faturamento", "label": "PC Teste"},
+            token=sup_token,
+        )
+        self.assertEqual(st_add, 200)
+        self.assertEqual(add_res["context"]["default_shift"], "Faturamento")
+
+        # Verify persisted across ShiftAuthManager reload
+        reloaded = ShiftAuthManager(self.data_dir)
+        self.assertEqual(reloaded.get_context("127.0.0.1")["default_shift"], "Faturamento")
+
+        # Supervisor CAN also remove station
+        st_del, del_res = self._req("DELETE", "/api/stations/127.0.0.1", token=sup_token)
+        self.assertEqual(st_del, 200)
+        self.assertTrue(del_res["deleted"])
+
+        # Admin PIN auto-detected activates full free mode (can switch shifts freely without PIN + override + stations)
+        st_adm, adm = self._req("POST", "/api/shift/unlock", {"pin": "9999"})
+        self.assertEqual(st_adm, 200)
+        self.assertEqual(adm["matched"], "admin")
+        adm_token = adm["token"]
+        self.assertTrue(adm["context"]["can_switch_freely"])
+        self.assertTrue(adm["context"]["can_override_locks"])
+        self.assertTrue(adm["context"]["can_manage_stations"])
+
+        # Admin can toggle as Faturamento and Recepção freely
+        st_af, _ = self._req(
+            "POST",
+            "/api/today/toggle",
+            {"tid": "TID-LOCK-1", "status": "lancado", "shift": "Faturamento"},
+            token=adm_token,
+        )
+        self.assertEqual(st_af, 200)
+        st_ar, _ = self._req(
+            "POST",
+            "/api/today/toggle",
+            {"tid": "TID-LOCK-1", "status": "pendente", "shift": "Recepção"},
+            token=adm_token,
+        )
+        self.assertEqual(st_ar, 200)
 
 
 if __name__ == "__main__":
