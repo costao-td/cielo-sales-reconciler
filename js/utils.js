@@ -135,6 +135,30 @@
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
 
+  const MONTH_NAMES_PT = [
+    "Janeiro",
+    "Fevereiro",
+    "Março",
+    "Abril",
+    "Maio",
+    "Junho",
+    "Julho",
+    "Agosto",
+    "Setembro",
+    "Outubro",
+    "Novembro",
+    "Dezembro",
+  ];
+
+  function formatMonthBR(yyyyMm) {
+    if (!yyyyMm || typeof yyyyMm !== "string") return "";
+    const parts = yyyyMm.split("-");
+    if (parts.length !== 2) return yyyyMm;
+    const monthIdx = parseInt(parts[1], 10) - 1;
+    if (monthIdx < 0 || monthIdx > 11) return yyyyMm;
+    return `${MONTH_NAMES_PT[monthIdx]}/${parts[0]}`;
+  }
+
   function formatTimeShort(isoDatetime) {
     if (!isoDatetime || typeof isoDatetime !== "string") return "";
     const idx = isoDatetime.indexOf("T");
@@ -173,6 +197,7 @@
     todayISODate,
     nowISOLocal,
     formatDateBR,
+    formatMonthBR,
     formatTimeShort,
     formatDateTimeBR,
     hashString,

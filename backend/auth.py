@@ -74,7 +74,7 @@ class ShiftAuthManager:
         self._secret = secrets.token_bytes(32)
         # Active tokens: token_str -> {ip, role, active_shift, expires_at}
         self._sessions: dict[str, dict[str, Any]] = {}
-        # Simple brute-force tracker: ip -> {count, locked_until}
+        # Simple brute-force tracker: ip -> {count, locked_until, last_attempt}
         self._failures: dict[str, dict[str, float]] = {}
         self._config: dict[str, Any] = _default_config()
         self.reload()
@@ -199,6 +199,34 @@ class ShiftAuthManager:
         ).hexdigest()[:24]
         return f"{raw_id}.{sig}"
 
+    def _prune_expired_unlocked(self, now_ts: float | None = None) -> int:
+        now = time.time() if now_ts is None else now_ts
+        expired_tokens = [
+            tok for tok, sess in self._sessions.items() if float(sess.get("expires_at", 0.0)) <= now
+        ]
+        for tok in expired_tokens:
+            self._sessions.pop(tok, None)
+
+        stale_failure_ttl = LOCKOUT_SECONDS * 20
+        expired_ips = [
+            ip
+            for ip, rec in self._failures.items()
+            if (rec.get("locked_until", 0.0) > 0.0 and rec["locked_until"] <= now)
+            or (
+                rec.get("locked_until", 0.0) <= 0.0
+                and rec.get("last_attempt", 0.0) > 0.0
+                and (now - rec["last_attempt"]) >= stale_failure_ttl
+            )
+        ]
+        for ip in expired_ips:
+            self._failures.pop(ip, None)
+
+        return len(expired_tokens)
+
+    def prune_expired(self) -> int:
+        with self._lock:
+            return self._prune_expired_unlocked()
+
     def _resolve_session_unlocked(
         self,
         client_ip: str,
@@ -227,6 +255,8 @@ class ShiftAuthManager:
     ) -> dict[str, Any]:
         client_ip = _normalize_ip(client_ip_raw)
         with self._lock:
+            if len(self._sessions) > 20 or len(self._failures) > 20:
+                self._prune_expired_unlocked()
             enabled = bool(self._config.get("enabled", False))
             station = self._find_station_unlocked(client_ip)
             default_shift = self._station_default_shift_unlocked(client_ip)
@@ -350,6 +380,7 @@ class ShiftAuthManager:
                 return {"token": None, "matched": "open", "context": ctx}
 
             now_ts = time.time()
+            self._prune_expired_unlocked(now_ts)
             fail_rec = self._failures.get(client_ip)
             if fail_rec and fail_rec["locked_until"] > now_ts:
                 wait_sec = int(fail_rec["locked_until"] - now_ts) + 1
@@ -377,9 +408,17 @@ class ShiftAuthManager:
                 cur_count = int(fail_rec["count"]) + 1 if fail_rec else 1
                 locked_until = now_ts + LOCKOUT_SECONDS if cur_count >= MAX_FAILED_ATTEMPTS else 0.0
                 if cur_count >= MAX_FAILED_ATTEMPTS:
-                    self._failures[client_ip] = {"count": 0, "locked_until": locked_until}
+                    self._failures[client_ip] = {
+                        "count": 0,
+                        "locked_until": locked_until,
+                        "last_attempt": now_ts,
+                    }
                 else:
-                    self._failures[client_ip] = {"count": cur_count, "locked_until": 0.0}
+                    self._failures[client_ip] = {
+                        "count": cur_count,
+                        "locked_until": 0.0,
+                        "last_attempt": now_ts,
+                    }
                 raise PermissionError("PIN incorreto.")
 
             default_shift = self._station_default_shift_unlocked(client_ip)

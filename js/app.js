@@ -13,6 +13,7 @@
   let todayData = null;
   let historyDayData = null;
   let historyDaysList = [];
+  let selectedHistoryMonth = "auto"; // "auto" | "all" | "YYYY-MM"
   let shiftContext = {
     enabled: false,
     authorized: true,
@@ -90,6 +91,9 @@
       "btnClearHistSearch",
       "histSearchBody",
       "historyEmptyState",
+      "historyMonthBar",
+      "historyMonthSummary",
+      "histMonthFilter",
       "historyDaysGrid",
       "workspaceSection",
       "historyDetailBanner",
@@ -709,12 +713,55 @@
 
     if (historyDaysList.length === 0) {
       els.historyEmptyState.classList.remove("hidden");
+      els.historyMonthBar.classList.add("hidden");
       els.historyDaysGrid.innerHTML = "";
       return;
     }
 
     els.historyEmptyState.classList.add("hidden");
-    els.historyDaysGrid.innerHTML = historyDaysList
+
+    const monthCounts = new Map();
+    historyDaysList.forEach((d) => {
+      const ym = String(d.date || "").slice(0, 7);
+      if (ym.length === 7) {
+        monthCounts.set(ym, (monthCounts.get(ym) || 0) + 1);
+      }
+    });
+    const months = Array.from(monthCounts.keys()).sort((a, b) => b.localeCompare(a));
+
+    let activeMonth = selectedHistoryMonth;
+    if (activeMonth === "auto") {
+      activeMonth = months.length > 1 ? months[0] : "all";
+    } else if (activeMonth !== "all" && !monthCounts.has(activeMonth)) {
+      activeMonth = months.length > 1 ? months[0] : "all";
+      selectedHistoryMonth = "auto";
+    }
+
+    const totalDays = historyDaysList.length;
+    const optionParts = [
+      `<option value="all">Todos os meses (${totalDays} ${totalDays === 1 ? "dia" : "dias"})</option>`,
+    ];
+    months.forEach((ym) => {
+      const cnt = monthCounts.get(ym) || 0;
+      optionParts.push(
+        `<option value="${utils.escapeHtml(ym)}">${utils.escapeHtml(utils.formatMonthBR(ym))} (${cnt} ${cnt === 1 ? "dia" : "dias"})</option>`
+      );
+    });
+    els.histMonthFilter.innerHTML = optionParts.join("");
+    els.histMonthFilter.value = activeMonth;
+
+    const visibleDays =
+      activeMonth === "all"
+        ? historyDaysList
+        : historyDaysList.filter((d) => String(d.date || "").slice(0, 7) === activeMonth);
+
+    els.historyMonthBar.classList.remove("hidden");
+    els.historyMonthSummary.textContent =
+      activeMonth === "all"
+        ? `${totalDays} data(s) arquivada(s) no histórico`
+        : `Exibindo ${visibleDays.length} de ${totalDays} data(s) (${utils.formatMonthBR(activeMonth)})`;
+
+    els.historyDaysGrid.innerHTML = visibleDays
       .map((d) => {
         const hasPending = d.pending_count > 0;
         const badgeHtml = hasPending
@@ -1456,6 +1503,10 @@
     });
     els.histGlobalStatus.addEventListener("change", runGlobalHistorySearch);
     els.histGlobalShift.addEventListener("change", runGlobalHistorySearch);
+    els.histMonthFilter.addEventListener("change", () => {
+      selectedHistoryMonth = els.histMonthFilter.value || "all";
+      renderHistoryDaysGrid();
+    });
     els.btnClearHistSearch.addEventListener("click", () => {
       els.histGlobalSearch.value = "";
       els.histGlobalStatus.value = "all";
