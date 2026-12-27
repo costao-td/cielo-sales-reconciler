@@ -5,5 +5,8 @@ cd /d "%~dp0..\.."
 set PORT=8080
 if not "%~1"=="" set PORT=%~1
 
-python server.py --host 0.0.0.0 --port %PORT% --data-dir "%~dp0..\..\data" --log-file "%~dp0..\..\data\server.log"
+REM Caso o TI use Proxy Reverso (Nginx/IIS/Traefik) na frente, descomente a linha abaixo com o IP do proxy:
+REM set TRUST_PROXY=--trust-proxy 127.0.0.1
+
+python server.py --host 0.0.0.0 --port %PORT% --data-dir "%~dp0..\..\data" --log-file "%~dp0..\..\data\server.log" %TRUST_PROXY%
 endlocal

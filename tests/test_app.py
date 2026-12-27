@@ -603,6 +603,40 @@ class TestShiftAuthAndStationLocks(unittest.TestCase):
         )
         self.assertEqual(st_ro_post, 403)
 
+    def test_trust_proxy_header_and_spoofing_protection(self) -> None:
+        # 1. Without trusted_proxies configured, X-Forwarded-For MUST be completely ignored
+        req_spoof = urllib.request.Request(
+            f"{self.base_url}/api/shift/context",
+            headers={"X-Forwarded-For": "192.168.1.101"},
+        )
+        with urllib.request.urlopen(req_spoof, timeout=5) as resp:
+            ctx_ignored = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(ctx_ignored["client_ip"], "127.0.0.1")
+        self.assertFalse(ctx_ignored["authorized"])
+
+        # 2. Enable trusted_proxies={'127.0.0.1'} -> resolves real client IP from X-Forwarded-For
+        self.server.trusted_proxies = {"127.0.0.1"}
+        req_proxy = urllib.request.Request(
+            f"{self.base_url}/api/shift/context",
+            headers={"X-Forwarded-For": "192.168.1.101"},
+        )
+        with urllib.request.urlopen(req_proxy, timeout=5) as resp:
+            ctx_ok = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(ctx_ok["client_ip"], "192.168.1.101")
+        self.assertTrue(ctx_ok["authorized"])
+        self.assertEqual(ctx_ok["active_shift"], "Faturamento")
+        self.assertEqual(ctx_ok["station_label"], "Ana — Fat 01")
+
+        # 3. Spoofed chain ("attacker_fake, real_client") -> right-to-left picks real_client (unregistered)
+        req_chain = urllib.request.Request(
+            f"{self.base_url}/api/shift/context",
+            headers={"X-Forwarded-For": "192.168.1.101, 192.168.1.99"},
+        )
+        with urllib.request.urlopen(req_chain, timeout=5) as resp:
+            ctx_chain = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(ctx_chain["client_ip"], "192.168.1.99")
+        self.assertFalse(ctx_chain["authorized"])
+
 
 if __name__ == "__main__":
     unittest.main()

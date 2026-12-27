@@ -13,7 +13,9 @@
 
 param(
     [int]$Port = 8080,
-    [string]$TaskName = "CieloFrontDesk"
+    [string]$TaskName = "CieloFrontDesk",
+    # Opcional: informe o IP do Proxy Reverso se o TI usar IIS/Nginx/Traefik (ex: -TrustProxy "127.0.0.1")
+    [string]$TrustProxy = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,6 +59,9 @@ if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
 }
 
 $Arguments = "`"$ServerScript`" --host 0.0.0.0 --port $Port --data-dir `"$DataDir`" --log-file `"$LogFile`""
+if (-not [string]::IsNullOrWhiteSpace($TrustProxy)) {
+    $Arguments = "$Arguments --trust-proxy `"$TrustProxy`""
+}
 
 $Action = New-ScheduledTaskAction `
     -Execute $PythonExe `

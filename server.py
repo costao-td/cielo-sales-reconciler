@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from backend.auth import ShiftAuthManager
+from backend.auth import ShiftAuthManager, _normalize_ip
 from backend.storage import SqliteDayStore
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -58,9 +58,13 @@ class CieloHTTPServer(ThreadingHTTPServer):
         store: SqliteDayStore,
         static_root: Path = BASE_DIR,
         auth: ShiftAuthManager | None = None,
+        trusted_proxies: set[str] | None = None,
     ) -> None:
         self.store = store
         self.auth = auth if auth is not None else ShiftAuthManager(store.data_dir)
+        self.trusted_proxies: set[str] = {
+            _normalize_ip(ip) for ip in (trusted_proxies or set()) if str(ip).strip()
+        }
         self.static_root = static_root.resolve()
         super().__init__(server_address, CieloRequestHandler)
 
@@ -72,7 +76,26 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
         logger.info("%s - %s", self.address_string(), format % args)
 
     def _get_client_ip(self) -> str:
-        return str(self.client_address[0] if self.client_address else "127.0.0.1")
+        peer_ip = _normalize_ip(str(self.client_address[0] if self.client_address else "127.0.0.1"))
+        if peer_ip not in self.server.trusted_proxies:
+            return peer_ip
+
+        # Reverse proxy mode (only trusted when connection comes from a configured proxy IP):
+        # Walk X-Forwarded-For right-to-left to pick the last non-proxy IP (prevents header spoofing).
+        xff = self.headers.get("X-Forwarded-For", "").strip()
+        if xff:
+            parts = [_normalize_ip(p) for p in xff.split(",") if p.strip()]
+            for candidate in reversed(parts):
+                if candidate and candidate not in self.server.trusted_proxies:
+                    return candidate
+            if parts:
+                return parts[0]
+
+        x_real = self.headers.get("X-Real-IP", "").strip()
+        if x_real:
+            return _normalize_ip(x_real)
+
+        return peer_ip
 
     def _get_shift_token(self) -> str | None:
         token = self.headers.get("X-Shift-Token")
@@ -485,11 +508,24 @@ def main() -> None:
         default=None,
         help="Arquivo de log rotativo opcional (ex: ./data/server.log)",
     )
+    parser.add_argument(
+        "--trust-proxy",
+        default="",
+        help="IPs de proxy reverso confiáveis separados por vírgula para ler X-Forwarded-For (ex: 127.0.0.1). Desativado por padrão.",
+    )
     args = parser.parse_args()
 
     _configure_logging(args.log_file)
+    trusted_proxies = {
+        ip.strip() for ip in str(args.trust_proxy or "").split(",") if ip.strip()
+    }
     store = SqliteDayStore(args.data_dir, reset_hour=args.reset_hour)
-    httpd = CieloHTTPServer((args.host, args.port), store=store, static_root=BASE_DIR)
+    httpd = CieloHTTPServer(
+        (args.host, args.port),
+        store=store,
+        static_root=BASE_DIR,
+        trusted_proxies=trusted_proxies,
+    )
 
     stop_event = threading.Event()
     _start_rollover_watcher(store, stop_event)
