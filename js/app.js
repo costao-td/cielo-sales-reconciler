@@ -15,16 +15,21 @@
   let historyDaysList = [];
   let shiftContext = {
     enabled: false,
+    authorized: true,
+    registered: true,
     client_ip: "local",
     station: null,
+    station_label: "",
     default_shift: "Faturamento",
     active_shift: "Faturamento",
     role: "open",
+    can_write: true,
     can_switch_freely: true,
     can_override_locks: true,
     can_manage_stations: false,
-    available_shifts: ["Faturamento", "Recepção"],
+    available_shifts: ["Faturamento", "Recepção", "Leitura"],
   };
+  let appDataLoaded = false;
 
   let currentShift = "Faturamento";
   let currentTheme = "light";
@@ -42,6 +47,19 @@
 
   function cacheElements() {
     const ids = [
+      "unregisteredGate",
+      "gateIpLabel",
+      "gatePinForm",
+      "gatePinInput",
+      "btnGatePin",
+      "gateErrorMsg",
+      "gateRegisterForm",
+      "gateAuthorizedNote",
+      "gateShiftSelect",
+      "gateLabelInput",
+      "btnGateRegister",
+      "btnGateTempAdmin",
+      "appShell",
       "syncBadge",
       "syncText",
       "dayBadgeLabel",
@@ -236,6 +254,7 @@
     const role = shiftContext.role;
     const isAdmin = lockedMode && role === "admin";
     const isSup = lockedMode && role === "supervisor";
+    const isReadOnly = lockedMode && !shiftContext.can_write;
     const isElevated = lockedMode && (isAdmin || isSup || role === "shift_override");
 
     // Botões diretos: visíveis no modo livre (sem shift_config) ou no Modo Admin
@@ -249,15 +268,26 @@
 
     // Pílula compacta: visível quando travas por IP/PIN estão ativas
     els.btnSmartAccess.classList.toggle("hidden", !lockedMode);
-    els.smartPillText.textContent = isAdmin ? "Admin" : currentShift;
+    const stationNickname =
+      shiftContext.station &&
+      shiftContext.station.label &&
+      shiftContext.station.shift === currentShift
+        ? shiftContext.station.label
+        : "";
+    els.smartPillText.textContent = isAdmin
+      ? "Admin"
+      : stationNickname || currentShift || "Acesso";
 
-    els.smartPillTag.classList.remove("hidden", "tag-admin", "tag-supervisor");
+    els.smartPillTag.classList.remove("hidden", "tag-admin", "tag-supervisor", "tag-readonly");
     if (isAdmin) {
       els.smartPillTag.textContent = "Modo Livre";
       els.smartPillTag.classList.add("tag-admin");
     } else if (isSup) {
       els.smartPillTag.textContent = "Supervisor";
       els.smartPillTag.classList.add("tag-supervisor");
+    } else if (isReadOnly) {
+      els.smartPillTag.textContent = "Somente Leitura";
+      els.smartPillTag.classList.add("tag-readonly");
     } else if (role === "shift_override") {
       els.smartPillTag.textContent = "PIN";
     } else {
@@ -265,17 +295,39 @@
     }
 
     els.btnLockShift.classList.toggle("hidden", !isElevated);
-    els.activeShiftInline.textContent = currentShift;
+    els.btnImport.classList.toggle("hidden", isReadOnly);
+    els.btnEmptyImport.classList.toggle("hidden", isReadOnly);
+    els.activeShiftInline.textContent = isReadOnly
+      ? "Somente Leitura"
+      : stationNickname
+        ? `${stationNickname} (${currentShift})`
+        : currentShift;
+  }
+
+  function updateGateVisibility() {
+    const blocked = Boolean(shiftContext.enabled) && !shiftContext.authorized;
+    els.unregisteredGate.classList.toggle("hidden", !blocked);
+    els.appShell.classList.toggle("hidden", blocked);
+
+    if (blocked) {
+      els.gateIpLabel.textContent = shiftContext.client_ip || "--";
+      const canReg = Boolean(shiftContext.can_manage_stations);
+      els.gateRegisterForm.classList.toggle("hidden", !canReg);
+      els.btnGateTempAdmin.classList.toggle("hidden", shiftContext.role !== "admin");
+    }
   }
 
   function applyShiftContext(ctx) {
     if (!ctx) return;
     shiftContext = ctx;
     if (ctx.enabled) {
-      currentShift = ctx.active_shift || ctx.default_shift || "Recepção";
+      currentShift = ctx.active_shift || ctx.default_shift || "Leitura";
     }
+    updateGateVisibility();
     renderShiftControls();
-    renderWorkspace();
+    if (!ctx.enabled || ctx.authorized) {
+      renderWorkspace();
+    }
   }
 
   async function refreshShiftContext() {
@@ -548,7 +600,7 @@
       if (!q) return true;
 
       const cellText = (row.cells || []).map((c) => String(c ?? "")).join(" ");
-      const hay = `${cellText} ${row.tid || ""} ${row.turno || ""} ${row.status || ""}`.toLowerCase();
+      const hay = `${cellText} ${row.tid || ""} ${row.turno || ""} ${row.lancado_por || ""} ${row.status || ""}`.toLowerCase();
       return hay.includes(q);
     });
 
@@ -558,6 +610,8 @@
       els.tableBody.innerHTML = `<tr><td colspan="${headers.length + 2}" class="no-match-cell">Nenhuma venda encontrada para o filtro/busca atual.</td></tr>`;
     } else {
       const parts = [];
+      const isReadOnlyMode = Boolean(shiftContext.enabled) && !shiftContext.can_write;
+
       visibleRows.forEach((row) => {
         const isDone = row.status === "lancado";
         const isLockedByOtherShift =
@@ -575,8 +629,11 @@
           (day.imports || []).length > 1;
 
         let tr = `<tr data-tid="${utils.escapeHtml(row.tid)}" class="${isDone ? "done" : ""}">`;
-        if (isLockedByOtherShift) {
-          tr += `<td class="chk-col"><button type="button" class="chk-btn locked" data-locked-owner="${utils.escapeHtml(row.turno)}" aria-label="Bloqueado pelo turno ${utils.escapeHtml(row.turno)}" title="Lançado por ${utils.escapeHtml(row.turno)} — somente ${utils.escapeHtml(row.turno)}, Supervisor ou Admin podem alterar">🔒</button></td>`;
+        if (isReadOnlyMode) {
+          tr += `<td class="chk-col"><button type="button" class="chk-btn locked" data-readonly-lock="1" aria-label="Modo somente leitura" title="Estação em modo somente leitura">${isDone ? "✓" : "🔒"}</button></td>`;
+        } else if (isLockedByOtherShift) {
+          const ownerLabel = row.lancado_por || row.turno;
+          tr += `<td class="chk-col"><button type="button" class="chk-btn locked" data-locked-owner="${utils.escapeHtml(row.turno)}" aria-label="Bloqueado pelo turno ${utils.escapeHtml(row.turno)}" title="Lançado por ${utils.escapeHtml(ownerLabel)} (${utils.escapeHtml(row.turno)}) — somente ${utils.escapeHtml(row.turno)}, Supervisor ou Admin podem alterar">🔒</button></td>`;
         } else {
           tr += `<td class="chk-col"><button type="button" class="chk-btn ${isDone ? "checked" : ""}" aria-label="${isDone ? "Desmarcar lançamento" : "Marcar como lançado"}" title="${isDone ? "Desmarcar lançamento" : "Marcar como lançado (" + utils.escapeHtml(currentShift) + ")"}">${isDone ? "✓" : ""}</button></td>`;
         }
@@ -604,7 +661,11 @@
         let badgeHtml = "";
         if (isDone) {
           const timeStr = row.lancado_em ? utils.formatTimeShort(row.lancado_em) : "";
-          badgeHtml = `<span class="status-badge badge-done">${utils.escapeHtml(row.turno || "Lançado")}${timeStr ? ` <span class="badge-time">${utils.escapeHtml(timeStr)}</span>` : ""}</span>`;
+          const whoLabel = row.lancado_por || row.turno || "Lançado";
+          const titleInfo = row.lancado_por && row.turno
+            ? ` title="Turno: ${utils.escapeHtml(row.turno)} · Estação: ${utils.escapeHtml(row.lancado_por)}"`
+            : "";
+          badgeHtml = `<span class="status-badge badge-done"${titleInfo}>${utils.escapeHtml(whoLabel)}${timeStr ? ` <span class="badge-time">${utils.escapeHtml(timeStr)}</span>` : ""}</span>`;
         } else if (isNewlyAdded) {
           badgeHtml = '<span class="status-badge badge-new">Pendente · Novo</span>';
         } else {
@@ -731,8 +792,9 @@
           const valorCopy = utils.formatValorCopy(r.valor_bruto);
           const dateBR = utils.formatDateBR(r.sale_date);
 
+          const whoLabel = r.lancado_por || r.turno || "Lançado";
           const badge = isDone
-            ? `<span class="status-badge badge-done">${utils.escapeHtml(r.turno || "Lançado")}${r.lancado_em ? ` <span class="badge-time">${utils.escapeHtml(utils.formatTimeShort(r.lancado_em))}</span>` : ""}</span>`
+            ? `<span class="status-badge badge-done" title="Turno: ${utils.escapeHtml(r.turno || "")}">${utils.escapeHtml(whoLabel)}${r.lancado_em ? ` <span class="badge-time">${utils.escapeHtml(utils.formatTimeShort(r.lancado_em))}</span>` : ""}</span>`
             : '<span class="status-badge badge-pending">Pendente</span>';
 
           return `
@@ -969,11 +1031,20 @@
     const prevSnapshot = {
       status: row.status,
       turno: row.turno,
+      lancado_por: row.lancado_por,
       lancado_em: row.lancado_em,
     };
 
+    const stationLabel =
+      shiftContext.station &&
+      shiftContext.station.label &&
+      shiftContext.station.shift === currentShift
+        ? shiftContext.station.label
+        : null;
+
     row.status = nextStatus;
     row.turno = nextStatus === "lancado" ? currentShift : null;
+    row.lancado_por = nextStatus === "lancado" ? stationLabel : null;
     row.lancado_em = nextStatus === "lancado" ? CieloApp.utils.nowISOLocal() : null;
     renderWorkspace();
 
@@ -985,6 +1056,7 @@
       if (res.item) {
         row.status = res.item.status;
         row.turno = res.item.turno;
+        row.lancado_por = res.item.lancado_por;
         row.lancado_em = res.item.lancado_em;
       }
       if (typeof res.version === "number") {
@@ -998,6 +1070,7 @@
     } catch (err) {
       row.status = prevSnapshot.status;
       row.turno = prevSnapshot.turno;
+      row.lancado_por = prevSnapshot.lancado_por;
       row.lancado_em = prevSnapshot.lancado_em;
       renderWorkspace();
       showToast(err.message || "Erro ao salvar marcação.", "error");
@@ -1057,7 +1130,8 @@
         tr += `<td${style}>${utils.escapeHtml(displayVal)}</td>`;
       });
       const timeStr = row.lancado_em ? ` (${utils.formatTimeShort(row.lancado_em)})` : "";
-      tr += `<td>${utils.escapeHtml((row.turno || "") + timeStr)}</td></tr>`;
+      const whoPrint = row.lancado_por || row.turno || "";
+      tr += `<td>${utils.escapeHtml(whoPrint + timeStr)}</td></tr>`;
       return tr;
     });
 
@@ -1118,6 +1192,9 @@
   }
 
   function showDropOverlay() {
+    if (shiftContext.enabled && (!shiftContext.authorized || !shiftContext.can_write)) {
+      return;
+    }
     if (isViewingHistoryDetail()) {
       const dateBR = CieloApp.utils.formatDateBR(selectedHistoryDate);
       els.dropOverlaySub.textContent = `Será mesclada no histórico de ${dateBR} (.xlsx ou .xls)`;
@@ -1138,6 +1215,7 @@
     global.addEventListener("dragenter", (ev) => {
       if (!isFileDragEvent(ev)) return;
       ev.preventDefault();
+      if (shiftContext.enabled && (!shiftContext.authorized || !shiftContext.can_write)) return;
       dragDepth++;
       showDropOverlay();
     });
@@ -1145,7 +1223,12 @@
     global.addEventListener("dragover", (ev) => {
       if (!isFileDragEvent(ev)) return;
       ev.preventDefault();
-      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+      if (ev.dataTransfer) {
+        ev.dataTransfer.dropEffect =
+          shiftContext.enabled && (!shiftContext.authorized || !shiftContext.can_write)
+            ? "none"
+            : "copy";
+      }
     });
 
     global.addEventListener("dragleave", (ev) => {
@@ -1161,6 +1244,12 @@
       if (!isFileDragEvent(ev)) return;
       ev.preventDefault();
       hideDropOverlay();
+
+      if (shiftContext.enabled && !shiftContext.authorized) return;
+      if (shiftContext.enabled && !shiftContext.can_write) {
+        showToast("Estação em modo somente leitura.", "error");
+        return;
+      }
 
       if (activeTab === "history" && !selectedHistoryDate) {
         showToast("Abra 'Conferência do Dia' ou uma data do Histórico para soltar a planilha.", "error");
@@ -1182,6 +1271,66 @@
   }
 
   function bindEvents() {
+    // ---- Eventos da Tela de Bloqueio (Estação não cadastrada) ----
+    els.gatePinForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const pin = els.gatePinInput.value.trim();
+      if (!pin) return;
+      els.btnGatePin.disabled = true;
+      els.gateErrorMsg.classList.add("hidden");
+      try {
+        const res = await store.unlockShift(pin);
+        els.gatePinInput.value = "";
+        shiftContext = res.context;
+        if (res.matched === "admin") {
+          els.gateAuthorizedNote.textContent =
+            "PIN Admin confirmado. Cadastre este PC abaixo ou entre temporariamente:";
+          els.gateRegisterForm.classList.remove("hidden");
+          els.btnGateTempAdmin.classList.remove("hidden");
+        } else if (res.matched === "supervisor") {
+          els.gateAuthorizedNote.textContent =
+            "PIN Supervisor confirmado. Escolha o perfil para cadastrar este computador:";
+          els.gateRegisterForm.classList.remove("hidden");
+          els.btnGateTempAdmin.classList.add("hidden");
+        }
+      } catch (err) {
+        els.gateErrorMsg.textContent = err.message || "PIN incorreto.";
+        els.gateErrorMsg.classList.remove("hidden");
+        els.gatePinInput.select();
+      } finally {
+        els.btnGatePin.disabled = false;
+      }
+    });
+
+    els.gateRegisterForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const shift = els.gateShiftSelect.value;
+      const label = els.gateLabelInput.value.trim();
+      els.btnGateRegister.disabled = true;
+      try {
+        const res = await store.saveStation({
+          ip: shiftContext.client_ip,
+          shift,
+          label,
+        });
+        const lockRes = await store.lockShift();
+        applyShiftContext(lockRes.context || res.context);
+        await enterAuthorizedApp();
+        showToast(`Computador cadastrado como ${shift}!`, "success");
+      } catch (err) {
+        els.gateErrorMsg.textContent = err.message || "Erro ao cadastrar estação.";
+        els.gateErrorMsg.classList.remove("hidden");
+      } finally {
+        els.btnGateRegister.disabled = false;
+      }
+    });
+
+    els.btnGateTempAdmin.addEventListener("click", async () => {
+      applyShiftContext(shiftContext);
+      await enterAuthorizedApp();
+      showToast("Modo Admin temporário ativo!", "success");
+    });
+
     document.querySelectorAll(".shift-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const targetShift = btn.dataset.shift;
@@ -1373,6 +1522,10 @@
     els.tableBody.addEventListener("click", async (ev) => {
       const chkBtn = ev.target.closest(".chk-btn");
       if (chkBtn) {
+        if (chkBtn.hasAttribute("data-readonly-lock")) {
+          showToast("Estação em modo somente leitura.", "error");
+          return;
+        }
         if (chkBtn.classList.contains("locked")) {
           const owner = chkBtn.getAttribute("data-locked-owner") || "outro turno";
           showToast(
@@ -1408,6 +1561,22 @@
     bindDragAndDrop();
   }
 
+  async function enterAuthorizedApp() {
+    if (appDataLoaded) {
+      await Promise.all([
+        loadToday({ silent: false, useSinceVersion: false }),
+        refreshHistoryCount(),
+      ]);
+      return;
+    }
+    appDataLoaded = true;
+    await Promise.all([
+      loadToday({ silent: false, useSinceVersion: false }),
+      refreshHistoryCount(),
+    ]);
+    startSyncLoop();
+  }
+
   async function bootstrap() {
     cacheElements();
     applyTheme(loadInitialTheme(), false);
@@ -1417,11 +1586,11 @@
 
     store = await CieloApp.store.initStore();
     await refreshShiftContext();
-    await Promise.all([
-      loadToday({ silent: false, useSinceVersion: false }),
-      refreshHistoryCount(),
-    ]);
-    startSyncLoop();
+    if (!shiftContext.enabled || shiftContext.authorized) {
+      await enterAuthorizedApp();
+    } else {
+      els.gatePinInput.focus();
+    }
   }
 
   document.addEventListener("DOMContentLoaded", bootstrap);

@@ -110,6 +110,80 @@ body {
   margin: 0;
 }
 
+/* ---- Tela de Bloqueio para Estação Não Cadastrada ---- */
+.gate-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.gate-card {
+  width: 100%;
+  max-width: 460px;
+  padding: 28px 26px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.gate-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+}
+
+.gate-card h1 {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.gate-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.gate-form {
+  width: 100%;
+  text-align: left;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.gate-authorized-note {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--success);
+}
+
+.gate-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.gate-actions .btn {
+  justify-content: center;
+}
+
+.smart-pill-tag.tag-readonly {
+  color: var(--text-muted);
+  border-color: var(--border-strong);
+}
+
 /* ---- Layout Principal ---- */
 .app-shell {
   max-width: 1440px;

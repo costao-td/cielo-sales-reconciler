@@ -18,7 +18,59 @@
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-  <div class="app-shell no-print">
+  <!-- Tela de Bloqueio para Computadores Não Cadastrados -->
+  <main id="unregisteredGate" class="gate-screen hidden no-print">
+    <div class="card gate-card">
+      <div class="gate-icon" aria-hidden="true">🔒</div>
+      <h1>Estação não cadastrada</h1>
+      <p class="gate-desc">
+        Este computador (<strong id="gateIpLabel" class="cell-mono">--</strong>) ainda não está autorizado a acessar a Conferência de Vendas Cielo.
+      </p>
+      <p class="muted-text">Solicite a um <strong>Supervisor</strong> ou <strong>Administrador</strong> que digite o PIN para cadastrar esta máquina.</p>
+
+      <form id="gatePinForm" class="access-section gate-form">
+        <label class="field-label" for="gatePinInput">PIN de Supervisor ou Admin</label>
+        <div class="pin-input-row">
+          <input
+            type="password"
+            id="gatePinInput"
+            class="text-input pin-code-input"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            placeholder="••••"
+            required
+          >
+          <button type="submit" id="btnGatePin" class="btn btn-primary">Autorizar</button>
+        </div>
+        <p id="gateErrorMsg" class="pin-error hidden"></p>
+      </form>
+
+      <form id="gateRegisterForm" class="access-section gate-form hidden">
+        <div class="gate-authorized-note" id="gateAuthorizedNote">PIN confirmado. Escolha o perfil desta máquina:</div>
+        <label class="field-label" for="gateShiftSelect">Perfil da estação</label>
+        <select id="gateShiftSelect" class="select-input">
+          <option value="Faturamento">Faturamento</option>
+          <option value="Recepção">Recepção</option>
+          <option value="Leitura">Leitura (somente visualização)</option>
+        </select>
+
+        <label class="field-label" for="gateLabelInput">Apelido (opcional — exibido ao marcar vendas)</label>
+        <input
+          type="text"
+          id="gateLabelInput"
+          class="text-input"
+          placeholder="Ex: Ana — Fat 01 (deixe vazio na Recepção se preferir)"
+        >
+
+        <div class="gate-actions">
+          <button type="submit" id="btnGateRegister" class="btn btn-success">Cadastrar este PC e entrar</button>
+          <button type="button" id="btnGateTempAdmin" class="btn btn-secondary hidden">Entrar temporariamente (Admin)</button>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <div id="appShell" class="app-shell no-print">
 
     <!-- Cabeçalho Principal -->
     <header class="card header-card">
@@ -377,6 +429,7 @@
             <select id="stationShiftSelect" class="select-input">
               <option value="Faturamento">Faturamento</option>
               <option value="Recepção">Recepção</option>
+              <option value="Leitura">Leitura (somente visualização)</option>
             </select>
             <input type="text" id="stationLabelInput" class="text-input" placeholder="Apelido (ex: Faturamento 01)">
             <button type="submit" id="btnSaveStation" class="btn btn-success btn-sm">Salvar PC</button>

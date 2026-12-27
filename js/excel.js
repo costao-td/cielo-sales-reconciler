@@ -197,7 +197,7 @@
       (h) => String(h || "").trim().toUpperCase() === "VALOR BRUTO"
     );
 
-    const exportHeaders = [...baseHeaders, "Status", "Turno", "Lançado em"];
+    const exportHeaders = [...baseHeaders, "Status", "Turno", "Lançado por", "Lançado em"];
     const aoa = [exportHeaders];
 
     let totalGeral = 0;
@@ -224,6 +224,7 @@
 
       line.push(isDone ? "Lançado" : "Pendente");
       line.push(isDone && row.turno ? row.turno : "");
+      line.push(isDone ? (row.lancado_por || row.turno || "") : "");
       line.push(isDone && row.lancado_em ? utils.formatDateTimeBR(row.lancado_em) : "");
 
       if (isDone) qtdLancada++;

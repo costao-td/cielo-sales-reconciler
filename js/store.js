@@ -341,15 +341,19 @@
       async getShiftContext() {
         return {
           enabled: false,
+          authorized: true,
+          registered: true,
           client_ip: "local",
           station: null,
+          station_label: "",
           default_shift: "Faturamento",
           active_shift: "Faturamento",
           role: "open",
+          can_write: true,
           can_switch_freely: true,
           can_override_locks: true,
           can_manage_stations: false,
-          available_shifts: ["Faturamento", "Recepção"],
+          available_shifts: ["Faturamento", "Recepção", "Leitura"],
           expires_at: null,
         };
       },
