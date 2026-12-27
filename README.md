@@ -25,7 +25,8 @@ This project was built to solve a real operational bottleneck in hotel **Front D
 ## Key Features
 
 - **Idempotent TID smart merge**: subsequent uploads on the same day preserve **100% of existing `TID`s intact** (keeping reconciled status, shift, and timestamp), append only new `TID`s as `Pending`, and display a merge summary banner.
-- **Multi-workstation sync without login**: lightweight shift selector (`Faturamento` / `Recepção`) stored in the browser, with automatic versioned polling (`since_version` + `since_day`) across all open PCs.
+- **Multi-workstation sync with optional IP & PIN shift locks**: automatic station-to-shift assignment by LAN IP (`stations`), row ownership protection (a shift can only unmark its own reconciled rows; others show `🔒`), individual PINs (`faturamento`, `recepcao`, `supervisor`, `admin`), HMAC-SHA256 IP-bound session tokens, and live station IP management in the UI for Supervisors and Admins (configured in gitignored `data/shift_config.json`; open mode by default when absent).
+- **Drag-and-drop import**: drop `.xlsx` / `.xls` spreadsheets anywhere in the window (active day or historical date detail).
 - **Automatic Cielo spreadsheet filtering**: dynamically locates the exact table header row (`Número do pedido`), extracts the **7 required columns** (`Data da venda`, `Hora da venda`, `Forma de pagamento`, `Quantidade total de parcelas`, `Bandeira`, `Valor bruto`, `TID`) across both *Hoje* (28 cols) and *Histórico* (46 cols) Cielo layouts, and filters out `res*` / `PAY*` orders.
 - **Permanent editable History by Cielo date (replacing email reports)**: at **06:00 AM**, the active daily screen automatically archives its final spreadsheet state (both reconciled and still-pending items clearly highlighted) into SQLite keyed by each sale's real Cielo `Data da venda`, with unlimited retention, global search across all archived dates, and full editability (reconcile late pendencies, merge updated spreadsheets, print A4, or export Excel).
 - **Real-time totals & instant filtering**: live KPI cards for **Gross Total**, **Reconciled Total** (with progress bar and per-shift breakdown), and **Pending Total**, plus quick status pills (`All` / `Pending` / `Reconciled`) and live search.
@@ -70,8 +71,10 @@ Two **100% fictional** sample spreadsheets are included under `examples/` so you
 ```text
 cielo-sales-reconciler/
 ├── server.py                      # Multithreaded HTTP server, REST API, and 06:00 AM rollover watcher
+├── shift_config.example.json      # Template for optional IP-based stations & individual PINs (copy to data/shift_config.json)
 ├── backend/
-│   └── storage.py                 # SQLite WAL store (synchronous=FULL), TID smart merge, and VACUUM
+│   ├── auth.py                    # IP station assignment, individual PIN validation, HMAC session tokens
+│   └── storage.py                 # SQLite WAL store (synchronous=FULL), TID smart merge, and permanent history
 ├── index.html                     # Main UI + dedicated A4 landscape print markup
 ├── css/
 │   └── styles.css                 # Responsive design system (Light/Dark themes) + @media print A4
