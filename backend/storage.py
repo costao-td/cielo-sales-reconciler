@@ -986,13 +986,14 @@ class SqliteDayStore:
         tid: str,
         status: str,
         shift: str,
+        allow_override: bool = True,
     ) -> dict[str, Any]:
         safe_tid = str(tid or "").strip()
         if not safe_tid:
             raise ValueError("TID obrigatório.")
         if status not in VALID_STATUSES:
             raise ValueError("Status inválido. Use 'lancado' ou 'pendente'.")
-        safe_shift = shift if shift in VALID_SHIFTS else "Faturamento"
+        safe_shift = str(shift or "").strip()[:40] or "Faturamento"
 
         with self._lock:
             self._ensure_current_day_unlocked()
@@ -1002,6 +1003,17 @@ class SqliteDayStore:
             ).fetchone()
             if item_row is None:
                 raise KeyError("TID não encontrado nas vendas de hoje.")
+
+            owner_shift = item_row["turno"]
+            if (
+                not allow_override
+                and item_row["status"] == "lancado"
+                and owner_shift
+                and owner_shift != safe_shift
+            ):
+                raise PermissionError(
+                    f"Esta venda foi lançada pelo turno '{owner_shift}'. Somente '{owner_shift}', Supervisor ou Admin podem alterar."
+                )
 
             state = self._conn.execute(
                 "SELECT version FROM day_state WHERE id = 1"
@@ -1163,6 +1175,7 @@ class SqliteDayStore:
         tid: str,
         status: str,
         shift: str,
+        allow_override: bool = True,
     ) -> dict[str, Any]:
         safe_date = validate_iso_date(sale_date)
         safe_tid = str(tid or "").strip()
@@ -1170,7 +1183,7 @@ class SqliteDayStore:
             raise ValueError("TID obrigatório.")
         if status not in VALID_STATUSES:
             raise ValueError("Status inválido. Use 'lancado' ou 'pendente'.")
-        safe_shift = shift if shift in VALID_SHIFTS else "Faturamento"
+        safe_shift = str(shift or "").strip()[:40] or "Faturamento"
 
         with self._lock:
             self._ensure_current_day_unlocked()
@@ -1187,6 +1200,17 @@ class SqliteDayStore:
             ).fetchone()
             if item_row is None:
                 raise KeyError("TID não encontrado nesta data do histórico.")
+
+            owner_shift = item_row["turno"]
+            if (
+                not allow_override
+                and item_row["status"] == "lancado"
+                and owner_shift
+                and owner_shift != safe_shift
+            ):
+                raise PermissionError(
+                    f"Esta venda foi lançada pelo turno '{owner_shift}'. Somente '{owner_shift}', Supervisor ou Admin podem alterar."
+                )
 
             next_version = int(d_row["version"]) + 1
             now_str = self._now().isoformat()

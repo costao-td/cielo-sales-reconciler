@@ -1,0 +1,29 @@
+{
+  "enabled": true,
+  "default_shift": "Recepção",
+  "allow_localhost_faturamento": true,
+  "pins": {
+    "faturamento": "1111",
+    "recepcao": "2222",
+    "supervisor": "3333",
+    "admin": "9999"
+  },
+  "stations": [
+    {
+      "ip": "192.168.1.101",
+      "shift": "Faturamento",
+      "label": "Faturamento 01"
+    },
+    {
+      "ip": "192.168.1.102",
+      "shift": "Faturamento",
+      "label": "Faturamento 02"
+    },
+    {
+      "ip": "192.168.1.201",
+      "shift": "Recepção",
+      "label": "Recepção Balcão 01"
+    }
+  ],
+  "session_ttl_hours": 8
+}

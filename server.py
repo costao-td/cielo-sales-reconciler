@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from backend.auth import ShiftAuthManager
 from backend.storage import SqliteDayStore
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -56,8 +57,10 @@ class CieloHTTPServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         store: SqliteDayStore,
         static_root: Path = BASE_DIR,
+        auth: ShiftAuthManager | None = None,
     ) -> None:
         self.store = store
+        self.auth = auth if auth is not None else ShiftAuthManager(store.data_dir)
         self.static_root = static_root.resolve()
         super().__init__(server_address, CieloRequestHandler)
 
@@ -67,6 +70,13 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         logger.info("%s - %s", self.address_string(), format % args)
+
+    def _get_client_ip(self) -> str:
+        return str(self.client_address[0] if self.client_address else "127.0.0.1")
+
+    def _get_shift_token(self) -> str | None:
+        token = self.headers.get("X-Shift-Token")
+        return token.strip() if token else None
 
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -158,9 +168,26 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
                         "ok": True,
                         "storage": "sqlite-wal",
                         "reset_hour": self.server.store.reset_hour,
+                        "shift_locks_enabled": self.server.auth.enabled,
                         "server_time": datetime.datetime.now().replace(microsecond=0).isoformat(),
                     },
                 )
+                return
+
+            if path == "/api/shift/context":
+                ctx = self.server.auth.get_context(
+                    self._get_client_ip(),
+                    self._get_shift_token(),
+                )
+                self._send_json(HTTPStatus.OK, ctx)
+                return
+
+            if path == "/api/stations":
+                data = self.server.auth.list_stations(
+                    self._get_client_ip(),
+                    self._get_shift_token(),
+                )
+                self._send_json(HTTPStatus.OK, data)
                 return
 
             if path == "/api/today":
@@ -214,6 +241,8 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint não encontrado."})
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except PermissionError as exc:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
         except KeyError as exc:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": exc.args[0] if exc.args else "Registro não encontrado."})
         except Exception as exc:  # noqa: BLE001
@@ -222,13 +251,55 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
+        client_ip = self._get_client_ip()
+        token = self._get_shift_token()
 
         try:
+            if path == "/api/shift/unlock":
+                body = self._read_json_body()
+                try:
+                    result = self.server.auth.unlock(
+                        client_ip,
+                        action=body.get("action", ""),
+                        pin=body.get("pin", ""),
+                        current_token=token,
+                    )
+                except PermissionError as exc:
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": str(exc)})
+                    return
+                except RuntimeError as exc:
+                    self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": str(exc)})
+                    return
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if path == "/api/shift/lock":
+                result = self.server.auth.lock(client_ip, token)
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if path == "/api/stations":
+                body = self._read_json_body()
+                result = self.server.auth.upsert_station(
+                    client_ip,
+                    token,
+                    ip=body.get("ip"),
+                    shift=body.get("shift", ""),
+                    label=body.get("label", ""),
+                )
+                self._send_json(HTTPStatus.OK, result)
+                return
+
             if path == "/api/today/import":
                 body = self._read_json_body()
+                authz = self.server.auth.authorize_action(
+                    client_ip,
+                    requested_shift=body.get("shift", "Faturamento"),
+                    token=token,
+                )
                 result = self.server.store.import_rows(
                     filename=body.get("filename", "planilha.xlsx"),
-                    shift=body.get("shift", "Faturamento"),
+                    shift=authz["shift"],
                     headers=body.get("headers") or [],
                     rows=body.get("rows") or [],
                     ignored_count=body.get("ignored_count", 0),
@@ -238,10 +309,16 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/today/toggle":
                 body = self._read_json_body()
+                authz = self.server.auth.authorize_action(
+                    client_ip,
+                    requested_shift=body.get("shift", "Faturamento"),
+                    token=token,
+                )
                 result = self.server.store.toggle_item(
                     tid=body.get("tid", ""),
                     status=body.get("status", ""),
-                    shift=body.get("shift", "Faturamento"),
+                    shift=authz["shift"],
+                    allow_override=authz["allow_override"],
                 )
                 self._send_json(HTTPStatus.OK, result)
                 return
@@ -251,11 +328,17 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "history" and parts[3] == "toggle":
                 sale_date = parts[2]
                 body = self._read_json_body()
+                authz = self.server.auth.authorize_action(
+                    client_ip,
+                    requested_shift=body.get("shift", "Faturamento"),
+                    token=token,
+                )
                 result = self.server.store.toggle_history_item(
                     sale_date,
                     tid=body.get("tid", ""),
                     status=body.get("status", ""),
-                    shift=body.get("shift", "Faturamento"),
+                    shift=authz["shift"],
+                    allow_override=authz["allow_override"],
                 )
                 self._send_json(HTTPStatus.OK, result)
                 return
@@ -264,10 +347,15 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "history" and parts[3] == "import":
                 sale_date = parts[2]
                 body = self._read_json_body()
+                authz = self.server.auth.authorize_action(
+                    client_ip,
+                    requested_shift=body.get("shift", "Faturamento"),
+                    token=token,
+                )
                 result = self.server.store.import_history_rows(
                     sale_date,
                     filename=body.get("filename", "planilha.xlsx"),
-                    shift=body.get("shift", "Faturamento"),
+                    shift=authz["shift"],
                     headers=body.get("headers") or [],
                     rows=body.get("rows") or [],
                     ignored_count=body.get("ignored_count", 0),
@@ -278,8 +366,35 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint não encontrado."})
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except PermissionError as exc:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
         except KeyError as exc:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": exc.args[0] if exc.args else "Registro não encontrado."})
+        except Exception as exc:  # noqa: BLE001
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Erro interno: {exc}"})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        parts = [p for p in path.split("/") if p]
+
+        try:
+            # DELETE /api/stations/<ip>
+            if len(parts) == 3 and parts[0] == "api" and parts[1] == "stations":
+                target_ip = parts[2]
+                result = self.server.auth.delete_station(
+                    self._get_client_ip(),
+                    self._get_shift_token(),
+                    ip=target_ip,
+                )
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint não encontrado."})
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except PermissionError as exc:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
         except Exception as exc:  # noqa: BLE001
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Erro interno: {exc}"})
 
