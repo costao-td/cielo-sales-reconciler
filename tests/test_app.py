@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import datetime
+import gzip
 import json
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -374,6 +376,147 @@ class TestWalHistoryAndApi(unittest.TestCase):
             st, _ = self._req("GET", blocked)
             self.assertIn(st, (403, 404))
 
+    def test_gzip_etag_and_vendor_cache(self) -> None:
+        vendor_path = (BASE_DIR / "vendor" / "xlsx.full.min.js").resolve()
+        raw_expected = vendor_path.read_bytes()
+
+        # 1. Request /vendor/xlsx.full.min.js with Accept-Encoding: gzip
+        req_gz = urllib.request.Request(
+            f"{self.base_url}/vendor/xlsx.full.min.js",
+            headers={"Accept-Encoding": "gzip, deflate"},
+        )
+        with urllib.request.urlopen(req_gz, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")
+            self.assertEqual(resp.headers.get("Vary"), "Accept-Encoding")
+            etag = resp.headers.get("ETag")
+            self.assertTrue(etag)
+            compressed = resp.read()
+            self.assertLess(len(compressed), len(raw_expected) // 2)
+            self.assertEqual(gzip.decompress(compressed), raw_expected)
+
+        self.assertIn(vendor_path, self.server._vendor_cache)
+
+        # 2. Conditional GET with matching If-None-Match -> 304 Not Modified
+        req_304 = urllib.request.Request(
+            f"{self.base_url}/vendor/xlsx.full.min.js",
+            headers={"If-None-Match": etag, "Accept-Encoding": "gzip"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req_304, timeout=5)
+        self.assertEqual(ctx.exception.code, 304)
+        ctx.exception.close()
+
+        # 3. Large JSON API response (> 1 KB) compressed with gzip when requested
+        headers = ["Data da venda", "Bandeira", "Valor bruto", "TID"]
+        rows = [
+            {
+                "tid": f"TID-GZ-{i:03d}",
+                "cells": ["15/12/2026", "Mastercard", 100.0 + i, f"TID-GZ-{i:03d}"],
+                "valor_bruto": 100.0 + i,
+            }
+            for i in range(25)
+        ]
+        st_imp, _ = self._req(
+            "POST",
+            "/api/today/import",
+            {"filename": "bulk.xlsx", "shift": "Faturamento", "headers": headers, "rows": rows},
+        )
+        self.assertEqual(st_imp, 200)
+
+        req_json_gz = urllib.request.Request(
+            f"{self.base_url}/api/today",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        with urllib.request.urlopen(req_json_gz, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")
+            payload = json.loads(gzip.decompress(resp.read()).decode("utf-8"))
+            self.assertEqual(len(payload["day"]["rows"]), 25)
+
+    def test_sql_search_history_and_legacy_backfill(self) -> None:
+        # Simulate a legacy database missing the new `search_text` column in `history_items`
+        with tempfile.TemporaryDirectory() as legacy_dir:
+            legacy_db = Path(legacy_dir) / "cielo.db"
+            conn = sqlite3.connect(str(legacy_db))
+            conn.executescript(
+                """
+                CREATE TABLE history_days (
+                    sale_date TEXT PRIMARY KEY,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    headers_json TEXT NOT NULL DEFAULT '[]',
+                    ignored_count INTEGER NOT NULL DEFAULT 0,
+                    archived_at TEXT,
+                    updated_at TEXT
+                );
+                CREATE TABLE history_items (
+                    sale_date TEXT NOT NULL,
+                    tid TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    cells_json TEXT NOT NULL,
+                    valor_bruto REAL NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'pendente',
+                    turno TEXT,
+                    lancado_por TEXT,
+                    lancado_em TEXT,
+                    added_at TEXT,
+                    PRIMARY KEY (sale_date, tid)
+                );
+                """
+            )
+            conn.execute(
+                "INSERT INTO history_days (sale_date, version, headers_json, ignored_count, archived_at, updated_at) VALUES (?, 1, ?, 0, ?, ?)",
+                (
+                    "2026-12-10",
+                    json.dumps(["Data da venda", "Bandeira", "Valor bruto", "TID"]),
+                    "2026-12-11T06:00:00",
+                    "2026-12-11T06:00:00",
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO history_items
+                (sale_date, tid, position, cells_json, valor_bruto, status, turno, lancado_por, lancado_em, added_at)
+                VALUES (?, ?, 0, ?, ?, 'lancado', 'Faturamento', ?, '2026-12-10T15:30:00', '2026-12-10T14:00:00')
+                """,
+                (
+                    "2026-12-10",
+                    "TID-LEG-99",
+                    json.dumps(["10/12/2026", "Mastercard", 1500.0, "TID-LEG-99"]),
+                    1500.0,
+                    "Maria — Fat 02",
+                ),
+            )
+            conn.commit()
+            conn.close()
+
+            legacy_store = SqliteDayStore(Path(legacy_dir), reset_hour=6)
+            try:
+                # Backfilled search_text should find by nickname, card brand, date, and TID
+                r_nick = legacy_store.search_history(q="Maria")
+                self.assertEqual(r_nick["total_matched"], 1)
+                self.assertAlmostEqual(r_nick["total_valor"], 1500.0)
+                self.assertEqual(r_nick["results"][0]["tid"], "TID-LEG-99")
+
+                r_brand = legacy_store.search_history(q="mastercard", status="lancado", shift="Faturamento")
+                self.assertEqual(r_brand["total_matched"], 1)
+
+                # SQL LIKE wildcards must be escaped so "%" does not match unrelated rows
+                r_wild = legacy_store.search_history(q="%")
+                self.assertEqual(r_wild["total_matched"], 0)
+
+                # Toggling back to pendente clears lancado_por and refreshes search_text
+                legacy_store.toggle_history_item(
+                    "2026-12-10",
+                    tid="TID-LEG-99",
+                    status="pendente",
+                    shift="Faturamento",
+                )
+                r_after = legacy_store.search_history(q="Maria")
+                self.assertEqual(r_after["total_matched"], 0)
+            finally:
+                legacy_store.close()
+
 
 class TestShiftAuthAndStationLocks(unittest.TestCase):
     def setUp(self) -> None:
@@ -636,6 +779,27 @@ class TestShiftAuthAndStationLocks(unittest.TestCase):
             ctx_chain = json.loads(resp.read().decode("utf-8"))
         self.assertEqual(ctx_chain["client_ip"], "192.168.1.99")
         self.assertFalse(ctx_chain["authorized"])
+
+    def test_expired_sessions_and_failures_pruning(self) -> None:
+        # Inject an expired session and an expired lockout record
+        self.auth._sessions["stale.deadbeef"] = {
+            "ip": "192.168.1.101",
+            "role": "shift_override",
+            "active_shift": "Recepção",
+            "expires_at": time.time() - 60,
+        }
+        self.auth._failures["192.168.1.55"] = {
+            "count": 0,
+            "locked_until": time.time() - 10,
+            "last_attempt": time.time() - 100,
+        }
+
+        # Unlocking a valid session triggers pruning of expired sessions and expired lockouts
+        res = self.auth.unlock("192.168.1.201", pin="1111")
+        active_token = res["token"]
+        self.assertNotIn("stale.deadbeef", self.auth._sessions)
+        self.assertNotIn("192.168.1.55", self.auth._failures)
+        self.assertIn(active_token, self.auth._sessions)
 
 
 if __name__ == "__main__":
