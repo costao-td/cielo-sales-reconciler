@@ -26,12 +26,13 @@ This project was built to solve a real operational bottleneck in hotel **Front D
 
 - **Idempotent TID smart merge**: subsequent uploads on the same day preserve **100% of existing `TID`s intact** (keeping reconciled status, shift, and timestamp), append only new `TID`s as `Pending`, and display a merge summary banner.
 - **Multi-workstation sync without login**: lightweight shift selector (`Faturamento` / `Recepção`) stored in the browser, with automatic versioned polling (`since_version` + `since_day`) across all open PCs.
-- **Automatic Cielo spreadsheet filtering**: dynamically locates the header row (`Número do pedido`), truncates all columns after `TID`, strips redundant administrative columns, and filters out `res*` / `PAY*` orders.
+- **Automatic Cielo spreadsheet filtering**: dynamically locates the exact table header row (`Número do pedido`), extracts the **7 required columns** (`Data da venda`, `Hora da venda`, `Forma de pagamento`, `Quantidade total de parcelas`, `Bandeira`, `Valor bruto`, `TID`) across both *Hoje* (28 cols) and *Histórico* (46 cols) Cielo layouts, and filters out `res*` / `PAY*` orders.
+- **Permanent editable History by Cielo date (replacing email reports)**: at **06:00 AM**, the active daily screen automatically archives its final spreadsheet state (both reconciled and still-pending items clearly highlighted) into SQLite keyed by each sale's real Cielo `Data da venda`, with unlimited retention, global search across all archived dates, and full editability (reconcile late pendencies, merge updated spreadsheets, print A4, or export Excel).
 - **Real-time totals & instant filtering**: live KPI cards for **Gross Total**, **Reconciled Total** (with progress bar and per-shift breakdown), and **Pending Total**, plus quick status pills (`All` / `Pending` / `Reconciled`) and live search.
 - **Desk-ready UX & safety fixes**: accurate Brazilian currency parsing with thousand separators (`1.234,56`, `R$ 12.345,67`), HTML escaping across all table rendering, and **1-click cell copy** with an automatic `execCommand` fallback for non-HTTPS LAN environments.
 - **Light & Dark themes**: built-in theme toggle (ideal for night shifts) respecting `prefers-color-scheme` while keeping print output clean white paper with dark ink.
 - **A4 landscape print & `.xlsx` export**: dedicated print layout outputting **only reconciled items** (even when UI filters are active) and formatted Excel export (`#,##0.00`) including `Status`, `Shift`, `Reconciled At`, and summary total rows.
-- **Operational day window (`06:00 → 05:59`)**: protects after-midnight shift closing and silently wipes the previous day's records at **06:00 AM** followed by `VACUUM` + WAL checkpoint to keep disk usage minimal.
+- **Operational day window (`06:00 → 05:59`)**: protects after-midnight shift closing and automatically archives & resets the active screen at **06:00 AM** (also recovers automatically on boot after power outages).
 
 ---
 
@@ -100,10 +101,11 @@ python3 -m unittest discover -s tests -v
 ```
 
 Test coverage includes:
-- Brazilian and US currency parsing with thousand separators (`1.234,56`, `R$ 12.345,67`, `1,234.56`, numeric cells).
+- Brazilian and US currency parsing with thousand separators (`1.234,56`, `R$ 12.345,67`, `R$ 15,188.37`, numeric cells) and Cielo date parsing (`DD/MM/YYYY`, ISO, Excel serial).
 - SQLite WAL mode verification.
-- End-to-end **Faturamento → Recepção** shift handoff with full `TID` preservation and in-file deduplication.
-- Simulated clock rollover proving data stays intact after midnight (`00:45`) and silently resets at `06:00 AM`.
+- End-to-end **Faturamento → Recepção** shift handoff with full `TID` preservation and cross-day duplicate protection against archived history.
+- Simulated clock rollover proving data stays active after midnight (`00:45`) and automatically archives at `06:00 AM` keyed by each sale's real Cielo `Data da venda` (preserving both reconciled and pending rows).
+- Editable history detail (late reconciliation toggles + post-day TID merge) and global search across all archived dates.
 - HTTP static allowlist security blocking access to internal backend files and path traversal.
 
 ---
