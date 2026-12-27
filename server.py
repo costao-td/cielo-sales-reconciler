@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import gzip
+import hashlib
 import json
 import logging
 import logging.handlers
@@ -34,6 +36,8 @@ from backend.storage import SqliteDayStore
 BASE_DIR = Path(__file__).resolve().parent
 MAX_BODY_BYTES = 15 * 1024 * 1024  # 15 MB safety limit
 ROLLOVER_CHECK_INTERVAL_SEC = 300  # 5 min background check
+GZIP_MIN_BYTES = 1024
+COMPRESSIBLE_CONTENT_PREFIXES = ("text/", "application/javascript", "application/json")
 
 ALLOWED_STATIC_FILES = {
     "/": "index.html",
@@ -66,7 +70,53 @@ class CieloHTTPServer(ThreadingHTTPServer):
             _normalize_ip(ip) for ip in (trusted_proxies or set()) if str(ip).strip()
         }
         self.static_root = static_root.resolve()
+        self._vendor_cache: dict[Path, dict[str, Any]] = {}
+        self._vendor_cache_lock = threading.Lock()
         super().__init__(server_address, CieloRequestHandler)
+
+    def get_static_asset(self, candidate: Path, *, cache_in_memory: bool = False) -> dict[str, Any]:
+        st = candidate.stat()
+        if cache_in_memory:
+            with self._vendor_cache_lock:
+                cached = self._vendor_cache.get(candidate)
+                if cached and cached["mtime_ns"] == st.st_mtime_ns and cached["size"] == st.st_size:
+                    return cached
+            raw = candidate.read_bytes()
+            etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+            gz = gzip.compress(raw, compresslevel=6)
+            entry = {
+                "raw": raw,
+                "gz": gz,
+                "etag": etag,
+                "mtime_ns": st.st_mtime_ns,
+                "size": st.st_size,
+            }
+            with self._vendor_cache_lock:
+                self._vendor_cache[candidate] = entry
+            return entry
+
+        return {
+            "raw": None,
+            "gz": None,
+            "etag": f'"{st.st_mtime_ns:x}-{st.st_size:x}"',
+            "mtime_ns": st.st_mtime_ns,
+            "size": st.st_size,
+        }
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match:
+        return False
+    target = etag.strip()
+    for part in if_none_match.split(","):
+        token = part.strip()
+        if token == "*":
+            return True
+        if token.startswith("W/"):
+            token = token[2:].strip()
+        if token == target:
+            return True
+    return False
 
 
 class CieloRequestHandler(BaseHTTPRequestHandler):
@@ -101,10 +151,33 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
         token = self.headers.get("X-Shift-Token")
         return token.strip() if token else None
 
+    def _client_accepts_gzip(self) -> bool:
+        accept = self.headers.get("Accept-Encoding", "")
+        for part in accept.lower().split(","):
+            pieces = [p.strip() for p in part.split(";")]
+            if not pieces or pieces[0] != "gzip":
+                continue
+            q_val = 1.0
+            for param in pieces[1:]:
+                if param.startswith("q="):
+                    try:
+                        q_val = float(param[2:].strip())
+                    except ValueError:
+                        q_val = 0.0
+            if q_val > 0:
+                return True
+        return False
+
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        use_gzip = len(body) >= GZIP_MIN_BYTES and self._client_accepts_gzip()
+        if use_gzip:
+            body = gzip.compress(body, compresslevel=6)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -160,14 +233,39 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
         elif content_type.startswith(("text/", "application/javascript")) and "charset" not in content_type:
             content_type += "; charset=utf-8"
 
-        data = candidate.read_bytes()
+        is_vendor = req_path.startswith("/vendor/")
+        asset = self.server.get_static_asset(candidate, cache_in_memory=is_vendor)
+        etag = asset["etag"]
+        cache_control = "public, max-age=86400" if is_vendor else "no-cache"
+
+        if _etag_matches(self.headers.get("If-None-Match"), etag):
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            return
+
+        raw = asset["raw"] if asset["raw"] is not None else candidate.read_bytes()
+        use_gzip = (
+            content_type.startswith(COMPRESSIBLE_CONTENT_PREFIXES)
+            and len(raw) >= GZIP_MIN_BYTES
+            and self._client_accepts_gzip()
+        )
+        data = (
+            asset["gz"]
+            if (use_gzip and asset["gz"] is not None)
+            else (gzip.compress(raw, compresslevel=6) if use_gzip else raw)
+        )
+
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("ETag", etag)
         self.send_header("Content-Length", str(len(data)))
-        if req_path.startswith("/vendor/"):
-            self.send_header("Cache-Control", "public, max-age=86400")
-        else:
-            self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
         try:
             self.wfile.write(data)
