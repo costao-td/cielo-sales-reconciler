@@ -179,9 +179,43 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, result)
                 return
 
+            if path == "/api/history":
+                days = self.server.store.list_history_days()
+                self._send_json(HTTPStatus.OK, {"days": days})
+                return
+
+            if path == "/api/history/search":
+                q = query.get("q", [""])[0]
+                status_filter = query.get("status", ["all"])[0]
+                shift_filter = query.get("shift", ["all"])[0]
+                result = self.server.store.search_history(
+                    q=q,
+                    status=status_filter,
+                    shift=shift_filter,
+                )
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            parts = [p for p in path.split("/") if p]
+            # GET /api/history/<YYYY-MM-DD>
+            if len(parts) == 3 and parts[0] == "api" and parts[1] == "history":
+                sale_date = parts[2]
+                since_raw = query.get("since_version", [None])[0]
+                since_version = None
+                if since_raw is not None and since_raw != "":
+                    try:
+                        since_version = int(since_raw)
+                    except ValueError:
+                        raise ValueError("Parâmetro since_version inválido.")
+                result = self.server.store.get_history_day(sale_date, since_version=since_version)
+                self._send_json(HTTPStatus.OK, result)
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint não encontrado."})
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except KeyError as exc:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": exc.args[0] if exc.args else "Registro não encontrado."})
         except Exception as exc:  # noqa: BLE001
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Erro interno: {exc}"})
 
@@ -208,6 +242,35 @@ class CieloRequestHandler(BaseHTTPRequestHandler):
                     tid=body.get("tid", ""),
                     status=body.get("status", ""),
                     shift=body.get("shift", "Faturamento"),
+                )
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            parts = [p for p in path.split("/") if p]
+            # POST /api/history/<YYYY-MM-DD>/toggle
+            if len(parts) == 4 and parts[0] == "api" and parts[1] == "history" and parts[3] == "toggle":
+                sale_date = parts[2]
+                body = self._read_json_body()
+                result = self.server.store.toggle_history_item(
+                    sale_date,
+                    tid=body.get("tid", ""),
+                    status=body.get("status", ""),
+                    shift=body.get("shift", "Faturamento"),
+                )
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            # POST /api/history/<YYYY-MM-DD>/import
+            if len(parts) == 4 and parts[0] == "api" and parts[1] == "history" and parts[3] == "import":
+                sale_date = parts[2]
+                body = self._read_json_body()
+                result = self.server.store.import_history_rows(
+                    sale_date,
+                    filename=body.get("filename", "planilha.xlsx"),
+                    shift=body.get("shift", "Faturamento"),
+                    headers=body.get("headers") or [],
+                    rows=body.get("rows") or [],
+                    ignored_count=body.get("ignored_count", 0),
                 )
                 self._send_json(HTTPStatus.OK, result)
                 return

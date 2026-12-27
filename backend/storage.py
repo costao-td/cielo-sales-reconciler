@@ -1,12 +1,20 @@
-"""Minimal SQLite WAL store for single-day Cielo Front Desk reconciliation.
+"""SQLite WAL store for Cielo Front Desk reconciliation with Cielo-date history.
 
-Automatically and silently clears previous day's records at `reset_hour` (default 06:00),
-reclaiming disk space via VACUUM + WAL checkpoint.
+Architecture:
+- Active daily queue (`day_state`, `day_items`, `day_imports`):
+  Holds the current operational day's reconciliation (06:00 -> 05:59).
+- Permanent History (`history_days`, `history_items`):
+  At 06:00 AM (or on startup after a power outage past 06:00), the final state
+  of the active spreadsheet (both reconciled and pending items) is atomically
+  archived into `history_days` / `history_items` keyed by each sale's real
+  Cielo `Data da venda` (YYYY-MM-DD), with unlimited retention and editable
+  reconciliation / TID merge for late adjustments.
 
 Pure Python 3 standard library (`sqlite3`):
 - PRAGMA journal_mode = WAL
 - PRAGMA synchronous = FULL (power-loss safe)
 - PRAGMA busy_timeout = 5000
+- PRAGMA foreign_keys = ON
 """
 
 from __future__ import annotations
@@ -16,9 +24,11 @@ import json
 import re
 import sqlite3
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 VALID_SHIFTS = {"Faturamento", "Recepção"}
 VALID_STATUSES = {"pendente", "lancado"}
 
@@ -60,6 +70,50 @@ def parse_valor_br(val: Any) -> float:
         return 0.0
 
 
+def parse_cielo_date_iso(val: Any) -> str | None:
+    """Extract YYYY-MM-DD from Cielo 'Data da venda' cells (DD/MM/YYYY, YYYY-MM-DD, or Excel serial)."""
+    if val is None or val == "":
+        return None
+
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        if 25000 < val < 90000:
+            base = datetime.date(1899, 12, 30)
+            try:
+                return (base + datetime.timedelta(days=int(val))).isoformat()
+            except OverflowError:
+                return None
+        return None
+
+    s = str(val).strip()
+    m = re.match(r"^(\d{2})/(\d{2})/(\d{4})", s)
+    if m:
+        day, mon, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            return datetime.date(yr, mon, day).isoformat()
+        except ValueError:
+            return None
+
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        yr, mon, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            return datetime.date(yr, mon, day).isoformat()
+        except ValueError:
+            return None
+
+    return None
+
+
+def validate_iso_date(date_str: str) -> str:
+    if not isinstance(date_str, str) or not DATE_RE.match(date_str):
+        raise ValueError("Data inválida. Use o formato YYYY-MM-DD.")
+    try:
+        datetime.date.fromisoformat(date_str)
+    except ValueError as exc:
+        raise ValueError("Data inexistente.") from exc
+    return date_str
+
+
 def business_day_for(dt: datetime.datetime, reset_hour: int = 6) -> str:
     """Return operational day YYYY-MM-DD (rolls over at `reset_hour`:00, e.g. 06:00)."""
     shifted = dt - datetime.timedelta(hours=reset_hour)
@@ -67,7 +121,11 @@ def business_day_for(dt: datetime.datetime, reset_hour: int = 6) -> str:
 
 
 def _norm_header(name: str) -> str:
-    return str(name or "").strip().upper()
+    s = re.sub(r"\s+", " ", str(name or "")).strip()
+    s = "".join(
+        ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn"
+    )
+    return s.upper()
 
 
 def _empty_day(day: str, reset_hour: int) -> dict[str, Any]:
@@ -118,11 +176,37 @@ CREATE TABLE IF NOT EXISTS day_imports (
     preserved_pending INTEGER NOT NULL DEFAULT 0,
     ignored_count INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS history_days (
+    sale_date TEXT PRIMARY KEY,
+    version INTEGER NOT NULL DEFAULT 1,
+    headers_json TEXT NOT NULL DEFAULT '[]',
+    ignored_count INTEGER NOT NULL DEFAULT 0,
+    archived_at TEXT,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS history_items (
+    sale_date TEXT NOT NULL,
+    tid TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    cells_json TEXT NOT NULL,
+    valor_bruto REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pendente',
+    turno TEXT,
+    lancado_em TEXT,
+    added_at TEXT,
+    PRIMARY KEY (sale_date, tid),
+    FOREIGN KEY (sale_date) REFERENCES history_days(sale_date) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_history_items_date_pos ON history_items (sale_date, position);
+CREATE INDEX IF NOT EXISTS idx_history_items_tid ON history_items (tid);
 """
 
 
 class SqliteDayStore:
-    """Thread-safe single-day SQLite WAL store with silent automatic reset at 06:00."""
+    """Thread-safe SQLite WAL store with automatic 06:00 archiving into Cielo-date history."""
 
     def __init__(
         self,
@@ -144,14 +228,6 @@ class SqliteDayStore:
 
         with self._lock:
             self._conn.executescript(SCHEMA_SQL)
-            # Clean up legacy multi-batch tables if upgrading from an older local test DB
-            self._conn.executescript(
-                """
-                DROP TABLE IF EXISTS imports;
-                DROP TABLE IF EXISTS items;
-                DROP TABLE IF EXISTS batches;
-                """
-            )
             self._conn.commit()
             self._ensure_current_day_unlocked()
 
@@ -172,6 +248,7 @@ class SqliteDayStore:
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA synchronous = FULL;")
         conn.execute("PRAGMA busy_timeout = 5000;")
+        conn.execute("PRAGMA foreign_keys = ON;")
         return conn
 
     def close(self) -> None:
@@ -182,11 +259,255 @@ class SqliteDayStore:
                 pass
             self._conn.close()
 
-    def _ensure_current_day_unlocked(self) -> bool:
-        """Silently wipe previous day data once the clock passes `reset_hour` (06:00).
+    def _align_headers_and_merge_history_day_unlocked(
+        self,
+        sale_date: str,
+        incoming_headers: list[str],
+        incoming_rows: list[dict[str, Any]],
+        *,
+        ignored_count: int,
+        now_str: str,
+        overwrite_pending_with_lancado: bool = True,
+    ) -> dict[str, int]:
+        """Insert or merge rows into a specific Cielo `sale_date` in history_days/history_items."""
+        existing_day = self._conn.execute(
+            "SELECT version, headers_json, ignored_count FROM history_days WHERE sale_date = ?",
+            (sale_date,),
+        ).fetchone()
 
-        Returns True if a rollover cleanup occurred.
-        """
+        if existing_day is None:
+            existing_headers = list(incoming_headers)
+            next_version = 1
+            self._conn.execute(
+                """
+                INSERT INTO history_days (sale_date, version, headers_json, ignored_count, archived_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sale_date,
+                    next_version,
+                    json.dumps(existing_headers, ensure_ascii=False),
+                    max(0, int(ignored_count or 0)),
+                    now_str,
+                    now_str,
+                ),
+            )
+            existing_ignored = max(0, int(ignored_count or 0))
+        else:
+            existing_headers = json.loads(existing_day["headers_json"])
+            next_version = int(existing_day["version"]) + 1
+            existing_ignored = max(int(existing_day["ignored_count"]), max(0, int(ignored_count or 0)))
+
+        existing_index = {_norm_header(h): idx for idx, h in enumerate(existing_headers)}
+        incoming_to_target: list[int] = []
+        headers_grew = False
+
+        for in_header in incoming_headers:
+            key = _norm_header(in_header)
+            if key in existing_index:
+                incoming_to_target.append(existing_index[key])
+            else:
+                new_idx = len(existing_headers)
+                existing_headers.append(in_header)
+                existing_index[key] = new_idx
+                headers_grew = True
+                incoming_to_target.append(new_idx)
+
+        if headers_grew and existing_day is not None:
+            target_len = len(existing_headers)
+            for r_item in self._conn.execute(
+                "SELECT tid, cells_json FROM history_items WHERE sale_date = ?",
+                (sale_date,),
+            ).fetchall():
+                cells = json.loads(r_item["cells_json"])
+                if len(cells) < target_len:
+                    cells.extend([""] * (target_len - len(cells)))
+                    self._conn.execute(
+                        "UPDATE history_items SET cells_json = ? WHERE sale_date = ? AND tid = ?",
+                        (json.dumps(cells, ensure_ascii=False), sale_date, r_item["tid"]),
+                    )
+
+        valor_col_idx = existing_index.get("VALOR BRUTO", -1)
+
+        existing_by_tid = {
+            r["tid"]: r["status"]
+            for r in self._conn.execute(
+                "SELECT tid, status FROM history_items WHERE sale_date = ?",
+                (sale_date,),
+            ).fetchall()
+        }
+
+        max_pos = self._conn.execute(
+            "SELECT COALESCE(MAX(position), -1) AS m FROM history_items WHERE sale_date = ?",
+            (sale_date,),
+        ).fetchone()["m"]
+        next_pos = int(max_pos) + 1
+
+        seen: set[str] = set()
+        added = 0
+        preserved_done = 0
+        preserved_pending = 0
+        duplicates_in_file = 0
+
+        to_insert: list[tuple[Any, ...]] = []
+        for incoming in incoming_rows:
+            tid = str(incoming.get("tid", "")).strip()
+            if not tid:
+                continue
+            if tid in seen:
+                duplicates_in_file += 1
+                continue
+            seen.add(tid)
+
+            in_status = incoming.get("status")
+            if in_status not in VALID_STATUSES:
+                in_status = "pendente"
+
+            if tid in existing_by_tid:
+                cur_status = existing_by_tid[tid]
+                if cur_status == "lancado":
+                    preserved_done += 1
+                else:
+                    if overwrite_pending_with_lancado and in_status == "lancado":
+                        self._conn.execute(
+                            """
+                            UPDATE history_items
+                            SET status = 'lancado', turno = ?, lancado_em = ?
+                            WHERE sale_date = ? AND tid = ?
+                            """,
+                            (incoming.get("turno"), incoming.get("lancado_em"), sale_date, tid),
+                        )
+                        existing_by_tid[tid] = "lancado"
+                        preserved_done += 1
+                    else:
+                        preserved_pending += 1
+                continue
+
+            aligned_cells = [""] * len(existing_headers)
+            in_cells = incoming.get("cells") or []
+            for in_i, target_i in enumerate(incoming_to_target):
+                if in_i < len(in_cells):
+                    val = in_cells[in_i]
+                    aligned_cells[target_i] = "" if val is None else val
+
+            if "valor_bruto" in incoming and incoming["valor_bruto"] is not None:
+                valor_bruto = round(parse_valor_br(incoming["valor_bruto"]), 2)
+            elif 0 <= valor_col_idx < len(aligned_cells):
+                valor_bruto = round(parse_valor_br(aligned_cells[valor_col_idx]), 2)
+            else:
+                valor_bruto = 0.0
+
+            to_insert.append(
+                (
+                    sale_date,
+                    tid,
+                    next_pos,
+                    json.dumps(aligned_cells, ensure_ascii=False),
+                    valor_bruto,
+                    in_status,
+                    incoming.get("turno") if in_status == "lancado" else None,
+                    incoming.get("lancado_em") if in_status == "lancado" else None,
+                    incoming.get("added_at") or now_str,
+                )
+            )
+            existing_by_tid[tid] = in_status
+            next_pos += 1
+            added += 1
+
+        if to_insert:
+            self._conn.executemany(
+                """
+                INSERT INTO history_items
+                    (sale_date, tid, position, cells_json, valor_bruto, status, turno, lancado_em, added_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                to_insert,
+            )
+
+        self._conn.execute(
+            """
+            UPDATE history_days
+            SET version = ?, headers_json = ?, ignored_count = ?, updated_at = ?
+            WHERE sale_date = ?
+            """,
+            (
+                next_version,
+                json.dumps(existing_headers, ensure_ascii=False),
+                existing_ignored,
+                now_str,
+                sale_date,
+            ),
+        )
+
+        return {
+            "added": added,
+            "preserved_total": preserved_done + preserved_pending,
+            "preserved_done": preserved_done,
+            "preserved_pending": preserved_pending,
+            "duplicates_in_file": duplicates_in_file,
+        }
+
+    def _archive_active_day_to_history_unlocked(self, fallback_date: str, now_str: str) -> int:
+        """Archive the final state of all rows in `day_items` grouped by Cielo `Data da venda`."""
+        state = self._conn.execute("SELECT headers_json, ignored_count FROM day_state WHERE id = 1").fetchone()
+        if state is None:
+            return 0
+        headers: list[str] = json.loads(state["headers_json"])
+        ignored_count = int(state["ignored_count"])
+
+        items = self._conn.execute(
+            """
+            SELECT tid, cells_json, valor_bruto, status, turno, lancado_em, added_at
+            FROM day_items
+            ORDER BY position ASC
+            """
+        ).fetchall()
+
+        if not items:
+            return 0
+
+        date_col_idx = -1
+        for idx, h in enumerate(headers):
+            nh = _norm_header(h)
+            if nh in ("DATA DA VENDA", "DATA DE VENDA", "DATA VENDA", "DATA"):
+                date_col_idx = idx
+                break
+
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in items:
+            cells = json.loads(row["cells_json"])
+            sale_date = None
+            if 0 <= date_col_idx < len(cells):
+                sale_date = parse_cielo_date_iso(cells[date_col_idx])
+            target_date = sale_date or fallback_date
+            grouped.setdefault(target_date, []).append(
+                {
+                    "tid": row["tid"],
+                    "cells": cells,
+                    "valor_bruto": row["valor_bruto"],
+                    "status": row["status"],
+                    "turno": row["turno"],
+                    "lancado_em": row["lancado_em"],
+                    "added_at": row["added_at"],
+                }
+            )
+
+        archived_dates = 0
+        for sale_date, group_rows in grouped.items():
+            self._align_headers_and_merge_history_day_unlocked(
+                sale_date,
+                headers,
+                group_rows,
+                ignored_count=ignored_count if len(grouped) == 1 else 0,
+                now_str=now_str,
+                overwrite_pending_with_lancado=True,
+            )
+            archived_dates += 1
+
+        return archived_dates
+
+    def _ensure_current_day_unlocked(self) -> bool:
+        """At >= 06:00, archive previous day's final spreadsheet to History (by Cielo date) and reset active view."""
         today = self._current_day()
         row = self._conn.execute(
             "SELECT business_day FROM day_state WHERE id = 1"
@@ -206,7 +527,12 @@ class SqliteDayStore:
         if row["business_day"] == today:
             return False
 
-        # New operational day started (>= 06:00): silently clear yesterday's data and reclaim space
+        now_str = self._now().isoformat()
+        old_day = row["business_day"]
+
+        # Atomically archive final state into permanent History (keyed by Cielo Data da venda),
+        # then reset the active screen for the new day.
+        self._archive_active_day_to_history_unlocked(fallback_date=old_day, now_str=now_str)
         self._conn.execute("DELETE FROM day_items")
         self._conn.execute("DELETE FROM day_imports")
         self._conn.execute(
@@ -218,7 +544,6 @@ class SqliteDayStore:
             (today,),
         )
         self._conn.commit()
-        self._conn.execute("VACUUM;")
         self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
         return True
 
@@ -226,6 +551,26 @@ class SqliteDayStore:
         """Public hook for periodic background check."""
         with self._lock:
             return self._ensure_current_day_unlocked()
+
+    def _find_date_col_idx(self, headers: list[str]) -> int:
+        for idx, h in enumerate(headers):
+            nh = _norm_header(h)
+            if nh in ("DATA DA VENDA", "DATA DE VENDA", "DATA VENDA", "DATA"):
+                return idx
+        return -1
+
+    def _detect_active_cielo_date_unlocked(self, headers_json: str) -> str | None:
+        headers: list[str] = json.loads(headers_json or "[]")
+        date_col_idx = self._find_date_col_idx(headers)
+        if date_col_idx < 0:
+            return None
+        row = self._conn.execute("SELECT cells_json FROM day_items ORDER BY position ASC LIMIT 1").fetchone()
+        if row is None:
+            return None
+        cells = json.loads(row["cells_json"])
+        if 0 <= date_col_idx < len(cells):
+            return parse_cielo_date_iso(cells[date_col_idx])
+        return None
 
     def _load_today_unlocked(self) -> dict[str, Any]:
         state = self._conn.execute("SELECT * FROM day_state WHERE id = 1").fetchone()
@@ -248,8 +593,12 @@ class SqliteDayStore:
             """
         ).fetchall()
 
+        # Also keep track of the active Cielo sale date (derived from the rows' Data da venda)
+        cielo_date = self._detect_active_cielo_date_unlocked(state["headers_json"])
+
         return {
             "date": state["business_day"],
+            "cielo_date": cielo_date,
             "reset_hour": self.reset_hour,
             "version": int(state["version"]),
             "headers": json.loads(state["headers_json"]),
@@ -332,6 +681,112 @@ class SqliteDayStore:
         with self._lock:
             self._ensure_current_day_unlocked()
             now_str = self._now().isoformat()
+            cur_business_day = self._current_day()
+
+            state = self._conn.execute(
+                "SELECT version, headers_json FROM day_state WHERE id = 1"
+            ).fetchone()
+            active_cielo_date = self._detect_active_cielo_date_unlocked(state["headers_json"])
+
+            # Group incoming rows by their real Cielo `Data da venda` so different dates NEVER mix
+            in_date_col = self._find_date_col_idx(clean_headers)
+            grouped_incoming: dict[str, list[dict[str, Any]]] = {}
+            for incoming in rows:
+                in_cells = incoming.get("cells") or []
+                sale_date = None
+                if 0 <= in_date_col < len(in_cells):
+                    sale_date = parse_cielo_date_iso(in_cells[in_date_col])
+                target_date = sale_date or active_cielo_date or cur_business_day
+                grouped_incoming.setdefault(target_date, []).append(incoming)
+
+            sorted_dates = sorted(grouped_incoming.keys())
+            newest_incoming_date = sorted_dates[-1] if sorted_dates else (active_cielo_date or cur_business_day)
+
+            archived_previous_date: str | None = None
+            routed_to_history: list[dict[str, Any]] = []
+            active_rows_to_import: list[dict[str, Any]] = []
+
+            if active_cielo_date is None:
+                # Active screen is empty: newest date goes to active screen, any older dates in same file go to History
+                active_target_date = newest_incoming_date
+                active_rows_to_import = grouped_incoming.get(active_target_date, [])
+                for older_date in sorted_dates:
+                    if older_date != active_target_date:
+                        stats = self._align_headers_and_merge_history_day_unlocked(
+                            older_date,
+                            clean_headers,
+                            grouped_incoming[older_date],
+                            ignored_count=0,
+                            now_str=now_str,
+                            overwrite_pending_with_lancado=False,
+                        )
+                        routed_to_history.append({"date": older_date, **stats})
+            elif newest_incoming_date > active_cielo_date:
+                # Incoming spreadsheet is for a NEWER Cielo date:
+                # Automatically archive the currently open date into History and start active screen fresh with the newer date!
+                self._archive_active_day_to_history_unlocked(fallback_date=active_cielo_date, now_str=now_str)
+                self._conn.execute("DELETE FROM day_items")
+                self._conn.execute("DELETE FROM day_imports")
+                self._conn.execute(
+                    "UPDATE day_state SET headers_json = '[]', ignored_count = 0 WHERE id = 1"
+                )
+                archived_previous_date = active_cielo_date
+
+                active_target_date = newest_incoming_date
+                active_rows_to_import = grouped_incoming.get(active_target_date, [])
+                for older_date in sorted_dates:
+                    if older_date != active_target_date:
+                        stats = self._align_headers_and_merge_history_day_unlocked(
+                            older_date,
+                            clean_headers,
+                            grouped_incoming[older_date],
+                            ignored_count=0,
+                            now_str=now_str,
+                            overwrite_pending_with_lancado=False,
+                        )
+                        routed_to_history.append({"date": older_date, **stats})
+            else:
+                # Active screen already holds a date >= newest_incoming_date:
+                # - Rows matching `active_cielo_date` merge into active screen as usual
+                # - Rows from OLDER dates go directly into their respective History dates (never polluting active day!)
+                active_rows_to_import = grouped_incoming.get(active_cielo_date, [])
+                for d in sorted_dates:
+                    if d != active_cielo_date:
+                        stats = self._align_headers_and_merge_history_day_unlocked(
+                            d,
+                            clean_headers,
+                            grouped_incoming[d],
+                            ignored_count=ignored_count if len(sorted_dates) == 1 else 0,
+                            now_str=now_str,
+                            overwrite_pending_with_lancado=False,
+                        )
+                        routed_to_history.append({"date": d, **stats})
+
+            # If ALL rows belonged to older Cielo dates (routed directly to History), keep active screen untouched!
+            if not active_rows_to_import and routed_to_history:
+                self._conn.commit()
+                day_data = self._load_today_unlocked()
+                total_added = sum(r["added"] for r in routed_to_history)
+                total_pres_done = sum(r["preserved_done"] for r in routed_to_history)
+                total_pres_pend = sum(r["preserved_pending"] for r in routed_to_history)
+                total_dups = sum(r["duplicates_in_file"] for r in routed_to_history)
+                return {
+                    "day": day_data,
+                    "summary": {
+                        "added": total_added,
+                        "preserved_total": total_pres_done + total_pres_pend,
+                        "preserved_done": total_pres_done,
+                        "preserved_pending": total_pres_pend,
+                        "duplicates_in_file": total_dups,
+                        "ignored_count": max(0, int(ignored_count or 0)),
+                        "total_after": len(day_data["rows"]),
+                        "filename": safe_filename,
+                        "shift": safe_shift,
+                        "at": now_str,
+                        "archived_previous_date": archived_previous_date,
+                        "routed_to_history": routed_to_history,
+                    },
+                }
 
             state = self._conn.execute(
                 "SELECT version, headers_json FROM day_state WHERE id = 1"
@@ -376,6 +831,14 @@ class SqliteDayStore:
                 for r in self._conn.execute("SELECT tid, status FROM day_items").fetchall()
             }
 
+            # Also check permanent history so re-uploading a previously launched TID never causes double-entry
+            history_launched_by_tid = {
+                r["tid"]: (r["turno"], r["lancado_em"])
+                for r in self._conn.execute(
+                    "SELECT tid, turno, lancado_em FROM history_items WHERE status = 'lancado'"
+                ).fetchall()
+            }
+
             max_pos = self._conn.execute(
                 "SELECT COALESCE(MAX(position), -1) AS m FROM day_items"
             ).fetchone()["m"]
@@ -393,7 +856,7 @@ class SqliteDayStore:
             duplicates_in_file = 0
 
             to_insert: list[tuple[Any, ...]] = []
-            for incoming in rows:
+            for incoming in active_rows_to_import:
                 tid = str(incoming.get("tid", "")).strip()
                 if not tid:
                     continue
@@ -424,22 +887,33 @@ class SqliteDayStore:
                 else:
                     valor_bruto = 0.0
 
+                if tid in history_launched_by_tid:
+                    h_turno, h_lancado_em = history_launched_by_tid[tid]
+                    init_status = "lancado"
+                    init_turno = h_turno
+                    init_lancado_em = h_lancado_em
+                    preserved_done += 1
+                else:
+                    init_status = "pendente"
+                    init_turno = None
+                    init_lancado_em = None
+                    added += 1
+
                 to_insert.append(
                     (
                         tid,
                         next_pos,
                         json.dumps(aligned_cells, ensure_ascii=False),
                         valor_bruto,
-                        "pendente",
-                        None,
-                        None,
+                        init_status,
+                        init_turno,
+                        init_lancado_em,
                         now_str,
                         import_seq,
                     )
                 )
-                existing_status_by_tid[tid] = "pendente"
+                existing_status_by_tid[tid] = init_status
                 next_pos += 1
-                added += 1
 
             if to_insert:
                 self._conn.executemany(
@@ -497,6 +971,8 @@ class SqliteDayStore:
                 "filename": safe_filename,
                 "shift": safe_shift,
                 "at": now_str,
+                "archived_previous_date": archived_previous_date,
+                "routed_to_history": routed_to_history,
             }
 
             return {
@@ -562,4 +1038,321 @@ class SqliteDayStore:
                 },
                 "version": next_version,
                 "updated_at": now_str,
+            }
+
+    # =========================================================
+    # HISTÓRICO PERMANENTE (POR DATA DA VENDA DA CIELO)
+    # =========================================================
+
+    def list_history_days(self) -> list[dict[str, Any]]:
+        with self._lock:
+            self._ensure_current_day_unlocked()
+            rows = self._conn.execute(
+                """
+                SELECT
+                    d.sale_date,
+                    d.version,
+                    d.ignored_count,
+                    d.archived_at,
+                    d.updated_at,
+                    COUNT(i.tid) AS total_count,
+                    COALESCE(SUM(CASE WHEN i.status = 'lancado' THEN 1 ELSE 0 END), 0) AS done_count,
+                    COALESCE(SUM(CASE WHEN i.status != 'lancado' THEN 1 ELSE 0 END), 0) AS pending_count,
+                    COALESCE(SUM(i.valor_bruto), 0.0) AS total_bruto,
+                    COALESCE(SUM(CASE WHEN i.status = 'lancado' THEN i.valor_bruto ELSE 0.0 END), 0.0) AS total_lancado,
+                    COALESCE(SUM(CASE WHEN i.status != 'lancado' THEN i.valor_bruto ELSE 0.0 END), 0.0) AS total_pendente,
+                    COALESCE(SUM(CASE WHEN i.status = 'lancado' AND i.turno = 'Faturamento' THEN 1 ELSE 0 END), 0) AS faturamento_count,
+                    COALESCE(SUM(CASE WHEN i.status = 'lancado' AND i.turno = 'Recepção' THEN 1 ELSE 0 END), 0) AS recepcao_count
+                FROM history_days d
+                LEFT JOIN history_items i ON i.sale_date = d.sale_date
+                GROUP BY d.sale_date
+                ORDER BY d.sale_date DESC
+                """
+            ).fetchall()
+
+            return [
+                {
+                    "date": r["sale_date"],
+                    "version": int(r["version"]),
+                    "total_count": int(r["total_count"]),
+                    "done_count": int(r["done_count"]),
+                    "pending_count": int(r["pending_count"]),
+                    "total_bruto": round(float(r["total_bruto"]), 2),
+                    "total_lancado": round(float(r["total_lancado"]), 2),
+                    "total_pendente": round(float(r["total_pendente"]), 2),
+                    "faturamento_count": int(r["faturamento_count"]),
+                    "recepcao_count": int(r["recepcao_count"]),
+                    "ignored_count": int(r["ignored_count"]),
+                    "archived_at": r["archived_at"],
+                    "updated_at": r["updated_at"],
+                }
+                for r in rows
+            ]
+
+    def _load_history_day_unlocked(self, sale_date: str) -> dict[str, Any] | None:
+        d_row = self._conn.execute(
+            "SELECT * FROM history_days WHERE sale_date = ?",
+            (sale_date,),
+        ).fetchone()
+        if d_row is None:
+            return None
+
+        items = self._conn.execute(
+            """
+            SELECT tid, cells_json, valor_bruto, status, turno, lancado_em, added_at
+            FROM history_items
+            WHERE sale_date = ?
+            ORDER BY position ASC
+            """,
+            (sale_date,),
+        ).fetchall()
+
+        return {
+            "date": d_row["sale_date"],
+            "version": int(d_row["version"]),
+            "headers": json.loads(d_row["headers_json"]),
+            "ignored_count": int(d_row["ignored_count"]),
+            "archived_at": d_row["archived_at"],
+            "updated_at": d_row["updated_at"],
+            "rows": [
+                {
+                    "tid": r["tid"],
+                    "cells": json.loads(r["cells_json"]),
+                    "valor_bruto": round(float(r["valor_bruto"]), 2),
+                    "status": r["status"],
+                    "turno": r["turno"],
+                    "lancado_em": r["lancado_em"],
+                    "added_at": r["added_at"],
+                }
+                for r in items
+            ],
+        }
+
+    def get_history_day(
+        self,
+        sale_date: str,
+        *,
+        since_version: int | None = None,
+    ) -> dict[str, Any]:
+        safe_date = validate_iso_date(sale_date)
+        with self._lock:
+            self._ensure_current_day_unlocked()
+            row = self._conn.execute(
+                "SELECT version FROM history_days WHERE sale_date = ?",
+                (safe_date,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("Data não encontrada no histórico.")
+
+            cur_version = int(row["version"])
+            if since_version is not None and since_version == cur_version:
+                return {"changed": False, "date": safe_date, "version": cur_version}
+
+            day = self._load_history_day_unlocked(safe_date)
+            return {
+                "changed": True,
+                "date": safe_date,
+                "version": cur_version,
+                "day": day,
+            }
+
+    def toggle_history_item(
+        self,
+        sale_date: str,
+        *,
+        tid: str,
+        status: str,
+        shift: str,
+    ) -> dict[str, Any]:
+        safe_date = validate_iso_date(sale_date)
+        safe_tid = str(tid or "").strip()
+        if not safe_tid:
+            raise ValueError("TID obrigatório.")
+        if status not in VALID_STATUSES:
+            raise ValueError("Status inválido. Use 'lancado' ou 'pendente'.")
+        safe_shift = shift if shift in VALID_SHIFTS else "Faturamento"
+
+        with self._lock:
+            self._ensure_current_day_unlocked()
+            d_row = self._conn.execute(
+                "SELECT version FROM history_days WHERE sale_date = ?",
+                (safe_date,),
+            ).fetchone()
+            if d_row is None:
+                raise KeyError("Data não encontrada no histórico.")
+
+            item_row = self._conn.execute(
+                "SELECT * FROM history_items WHERE sale_date = ? AND tid = ?",
+                (safe_date, safe_tid),
+            ).fetchone()
+            if item_row is None:
+                raise KeyError("TID não encontrado nesta data do histórico.")
+
+            next_version = int(d_row["version"]) + 1
+            now_str = self._now().isoformat()
+            turno = safe_shift if status == "lancado" else None
+            lancado_em = now_str if status == "lancado" else None
+
+            self._conn.execute(
+                """
+                UPDATE history_items
+                SET status = ?, turno = ?, lancado_em = ?
+                WHERE sale_date = ? AND tid = ?
+                """,
+                (status, turno, lancado_em, safe_date, safe_tid),
+            )
+            self._conn.execute(
+                "UPDATE history_days SET version = ?, updated_at = ? WHERE sale_date = ?",
+                (next_version, now_str, safe_date),
+            )
+            self._conn.commit()
+
+            return {
+                "item": {
+                    "tid": item_row["tid"],
+                    "cells": json.loads(item_row["cells_json"]),
+                    "valor_bruto": round(float(item_row["valor_bruto"]), 2),
+                    "status": status,
+                    "turno": turno,
+                    "lancado_em": lancado_em,
+                    "added_at": item_row["added_at"],
+                },
+                "version": next_version,
+                "updated_at": now_str,
+            }
+
+    def import_history_rows(
+        self,
+        sale_date: str,
+        *,
+        filename: str,
+        shift: str,
+        headers: list[str],
+        rows: list[dict[str, Any]],
+        ignored_count: int = 0,
+    ) -> dict[str, Any]:
+        """Allow late update/merge into a specific historical date (e.g. unexpected post-day adjustment)."""
+        safe_date = validate_iso_date(sale_date)
+        safe_shift = shift if shift in VALID_SHIFTS else "Faturamento"
+        safe_filename = str(filename or "planilha.xlsx").strip()[:200]
+        clean_headers = [str(h or "").strip() for h in headers]
+
+        if not clean_headers:
+            raise ValueError("Nenhuma coluna válida foi enviada na importação.")
+
+        with self._lock:
+            self._ensure_current_day_unlocked()
+            now_str = self._now().isoformat()
+            merge_stats = self._align_headers_and_merge_history_day_unlocked(
+                safe_date,
+                clean_headers,
+                rows,
+                ignored_count=ignored_count,
+                now_str=now_str,
+                overwrite_pending_with_lancado=False,
+            )
+            self._conn.commit()
+
+            day_data = self._load_history_day_unlocked(safe_date)
+            summary = {
+                **merge_stats,
+                "ignored_count": max(0, int(ignored_count or 0)),
+                "total_after": len(day_data["rows"]) if day_data else 0,
+                "filename": safe_filename,
+                "shift": safe_shift,
+                "at": now_str,
+            }
+            return {
+                "day": day_data,
+                "summary": summary,
+            }
+
+    def search_history(
+        self,
+        *,
+        q: str = "",
+        status: str = "all",
+        shift: str = "all",
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        """Global search across all archived Cielo dates."""
+        query_norm = str(q or "").strip().lower()
+        safe_limit = max(1, min(int(limit or 200), 500))
+
+        with self._lock:
+            self._ensure_current_day_unlocked()
+            sql_rows = self._conn.execute(
+                """
+                SELECT
+                    i.sale_date,
+                    i.tid,
+                    i.cells_json,
+                    i.valor_bruto,
+                    i.status,
+                    i.turno,
+                    i.lancado_em,
+                    d.headers_json
+                FROM history_items i
+                JOIN history_days d ON d.sale_date = i.sale_date
+                ORDER BY i.sale_date DESC, i.position ASC
+                """
+            ).fetchall()
+
+            results: list[dict[str, Any]] = []
+            total_matched = 0
+            total_valor = 0.0
+            done_count = 0
+            pending_count = 0
+
+            for r in sql_rows:
+                if status == "lancado" and r["status"] != "lancado":
+                    continue
+                if status == "pendente" and r["status"] != "pendente":
+                    continue
+                if shift in VALID_SHIFTS and r["turno"] != shift:
+                    continue
+
+                cells = json.loads(r["cells_json"])
+                if query_norm:
+                    hay = " ".join(
+                        [
+                            r["sale_date"],
+                            r["tid"],
+                            r["status"] or "",
+                            r["turno"] or "",
+                            *(str(c) for c in cells),
+                        ]
+                    ).lower()
+                    if query_norm not in hay:
+                        continue
+
+                total_matched += 1
+                v = round(float(r["valor_bruto"]), 2)
+                total_valor += v
+                if r["status"] == "lancado":
+                    done_count += 1
+                else:
+                    pending_count += 1
+
+                if len(results) < safe_limit:
+                    results.append(
+                        {
+                            "sale_date": r["sale_date"],
+                            "headers": json.loads(r["headers_json"]),
+                            "tid": r["tid"],
+                            "cells": cells,
+                            "valor_bruto": v,
+                            "status": r["status"],
+                            "turno": r["turno"],
+                            "lancado_em": r["lancado_em"],
+                        }
+                    )
+
+            return {
+                "results": results,
+                "total_matched": total_matched,
+                "truncated": total_matched > len(results),
+                "total_valor": round(total_valor, 2),
+                "done_count": done_count,
+                "pending_count": pending_count,
             }
