@@ -9,7 +9,10 @@ use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/hoje')->name('home');
 
-Route::middleware(['auth', 'verified'])->group(function () {
+// Tela de login. O POST /login é do Fortify, que confere a senha no AD (FortifyServiceProvider).
+Route::inertia('login', 'auth/login')->middleware('guest')->name('login');
+
+Route::middleware(['auth'])->group(function () {
     Route::get('hoje', TodayController::class)->name('today');
 
     Route::get('historico', [HistoryController::class, 'index'])->name('history.index');

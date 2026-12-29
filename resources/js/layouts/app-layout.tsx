@@ -1,8 +1,11 @@
 import type { ReactNode } from 'react';
 import { Topbar } from '@/components/layout/topbar';
+import { useIdleLogout } from '@/hooks/use-idle-logout';
 
 /** Casca das telas logadas: topbar + conteúdo centralizado (padrão Reserva). */
 export default function AppLayout({ children }: { children: ReactNode }) {
+    useIdleLogout();
+
     return (
         <div className="flex min-h-dvh flex-col">
             <a

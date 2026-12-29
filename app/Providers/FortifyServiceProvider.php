@@ -2,16 +2,17 @@
 
 namespace App\Providers;
 
-use App\Actions\Fortify\CreateNewUser;
-use App\Actions\Fortify\ResetUserPassword;
+use App\Models\User;
+use App\Services\ActiveDirectory\ActiveDirectoryAuthenticator;
+use App\Services\ActiveDirectory\ActiveDirectoryAuthException;
+use App\Services\ActiveDirectory\ActiveDirectoryUserProvisioner;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rules\Password;
-use Inertia\Inertia;
-use Laravel\Fortify\Features;
+use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Fortify;
 
 class FortifyServiceProvider extends ServiceProvider
@@ -29,51 +30,37 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        $this->configureActions();
-        $this->configureViews();
+        $this->configureAuthentication();
         $this->configureRateLimiting();
     }
 
     /**
-     * Configure Fortify actions.
+     * Login só pelo Active Directory (R-60). O Fortify cuida do formulário, da sessão e do
+     * limite de tentativas; a senha é conferida no AD, nunca no banco.
      */
-    private function configureActions(): void
+    private function configureAuthentication(): void
     {
-        Fortify::resetUserPasswordsUsing(ResetUserPassword::class);
-        Fortify::createUsersUsing(CreateNewUser::class);
-    }
+        Fortify::authenticateUsing(function (Request $request): User {
+            // Estação compartilhada: sem "lembrar de mim", a sessão sempre expira.
+            $request->merge(['remember' => false]);
 
-    /**
-     * Configure Fortify views.
-     */
-    private function configureViews(): void
-    {
-        Fortify::loginView(fn (Request $request) => Inertia::render('auth/login', [
-            'canResetPassword' => Features::enabled(Features::resetPasswords()),
-            'status' => $request->session()->get('status'),
-        ]));
+            try {
+                $adUser = app(ActiveDirectoryAuthenticator::class)->authenticate(
+                    (string) $request->input(Fortify::username()),
+                    (string) $request->input('password'),
+                );
+            } catch (ActiveDirectoryAuthException $e) {
+                Log::warning('Falha de login no AD', [
+                    'username' => $request->input(Fortify::username()),
+                    'reason' => $e->reason,
+                    'detail' => $e->getMessage(),
+                ]);
 
-        Fortify::resetPasswordView(fn (Request $request) => Inertia::render('auth/reset-password', [
-            'email' => $request->email,
-            'token' => $request->route('token'),
-            'passwordRules' => Password::defaults()->toPasswordRulesString(),
-        ]));
+                throw ValidationException::withMessages([Fortify::username() => $e->publicMessage()]);
+            }
 
-        Fortify::requestPasswordResetLinkView(fn (Request $request) => Inertia::render('auth/forgot-password', [
-            'status' => $request->session()->get('status'),
-        ]));
-
-        Fortify::verifyEmailView(fn (Request $request) => Inertia::render('auth/verify-email', [
-            'status' => $request->session()->get('status'),
-        ]));
-
-        Fortify::registerView(fn () => Inertia::render('auth/register', [
-            'passwordRules' => Password::defaults()->toPasswordRulesString(),
-        ]));
-
-        Fortify::twoFactorChallengeView(fn () => Inertia::render('auth/two-factor-challenge'));
-
-        Fortify::confirmPasswordView(fn () => Inertia::render('auth/confirm-password'));
+            return app(ActiveDirectoryUserProvisioner::class)->sync($adUser);
+        });
     }
 
     /**
@@ -81,20 +68,15 @@ class FortifyServiceProvider extends ServiceProvider
      */
     private function configureRateLimiting(): void
     {
-        RateLimiter::for('two-factor', function (Request $request) {
-            return Limit::perMinute(5)->by($request->session()->get('login.id'));
-        });
-
         RateLimiter::for('login', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
+            $username = ActiveDirectoryAuthenticator::normalizeUsername((string) $request->input(Fortify::username()));
 
-            return Limit::perMinute(5)->by($throttleKey);
-        });
-
-        RateLimiter::for('passkeys', function (Request $request) {
-            return Limit::perMinute(10)->by(
-                ($request->input('credential.id') ?: $request->session()->getId()).'|'.$request->ip(),
-            );
+            return [
+                // As variações do mesmo login (joao, JOAO, joao@costao.com.br) contam juntas.
+                Limit::perMinute(5)->by(Str::transliterate(Str::lower($username)).'|'.$request->ip()),
+                // Muitos usuários diferentes a partir do mesmo IP: tentativa de adivinhar senhas.
+                Limit::perMinute(20)->by('login-ip|'.$request->ip()),
+            ];
         });
     }
 }

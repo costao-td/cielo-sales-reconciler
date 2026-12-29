@@ -8,6 +8,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -38,5 +39,13 @@ return Application::configure(basePath: dirname(__DIR__))
             Inertia::flash('toast', ['type' => 'error', 'message' => $e->getMessage() ?: 'Ação não permitida.']);
 
             return back(303);
+        });
+
+        // Sessão expirada (ex.: o computador hibernou com a tela aberta): em vez da página
+        // "419", volta para a tela, que leva ao login. Cobre a saída automática (R-68).
+        $exceptions->respond(function (Response $response, Throwable $e, Request $request) {
+            return $response->getStatusCode() === 419 && $request->header('X-Inertia')
+                ? back(303)
+                : $response;
         });
     })->create();

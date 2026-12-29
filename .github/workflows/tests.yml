@@ -48,7 +48,7 @@ jobs:
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.5'
-          extensions: pdo_pgsql, intl, zip, gd
+          extensions: pdo_pgsql, intl, zip, gd, ldap
           tools: composer:v2
           coverage: none
 

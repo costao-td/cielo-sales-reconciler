@@ -26,7 +26,7 @@ Origem: `5588ba1:js/excel.js`, `5588ba1:js/utils.js`, `5588ba1:backend/storage.p
 | R-07   | Converter data serial do Excel (25000–90000) para `DD/MM/AAAA` e hora fracionária (0–1) para `HH:MM`. Aceitar data em `DD/MM/AAAA`, `AAAA-MM-DD` ou serial.                                                                                                                                                           | Manter |
 | R-08   | Ler valores em formato BR e US: `1.234,56`, `R$ 12.345,67`, `1.234.567,89`, `420,00`, `R$ 15,188.37`, `1.234` (milhar), número nativo; vazio = 0. Arredondar para 2 casas. (teste `test_br_currency_with_thousands`)                                                                                                  | Manter |
 | R-09   | A leitura passa a ser feita **no servidor** (PhpSpreadsheet). O navegador só envia o arquivo. Motivo: o servidor não pode confiar em linhas já "processadas" pelo navegador. Fórmulas do arquivo não são executadas.                                                                                                  | Mudar  |
-| R-09a  | "Data da venda" e "Valor bruto" são colunas obrigatórias (sem elas, erro). Linha sem data válida (ex.: linha de totais) é descartada e contada no resumo. O app antigo jogava essas linhas na data ativa.                                                                                                             | Mudar  |
+| R-09a  | "Data da venda" e "Valor bruto" são colunas obrigatórias (sem elas, erro). Linha sem data válida (ex.: linha de totais, que o app antigo jogava na data ativa) ou com data futura é descartada e contada no resumo. Valor maior que a coluna do banco (ex.: TID com mais de 64 caracteres) recusa o arquivo.          | Mudar  |
 
 ## 2. Dia operacional e tela "Última data"
 
@@ -107,16 +107,17 @@ Origem: `5588ba1:backend/auth.py`, `5588ba1:server.py`.
 
 | Código | Requisito                                                                                                                                                                                                                           | Status                 |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| R-60   | Login individual no AD via LDAPS (`ldaprecord-laravel`), com conta de serviço somente leitura. Substitui IP de estação + PIN compartilhado.                                                                                         | Mudar                  |
+| R-60   | Login individual no AD com StartTLS e bind da própria pessoa (`usuario@costao.com.br`), sem conta de serviço, como no TD Academy. Substitui IP de estação + PIN compartilhado.                                                      | Mudar                  |
 | R-61   | Perfis vêm de grupos do AD: **Faturamento**, **Recepção**, **Admin** e **User**. Cada pessoa pertence a um único turno; ninguém trabalha nos dois. Pessoa sem nenhum desses grupos não entra. O perfil Supervisor deixa de existir. | Mudar (decisões 2 e 4) |
 | R-61a  | Pessoa que aparecer ao mesmo tempo em Faturamento e Recepção (erro de cadastro no AD) é **barrada** no login, com mensagem para procurar a TI.                                                                                      | Mudar (decisão 4)      |
 | R-62   | "Lançado por" grava o nome da pessoa logada (vindo do AD), não o apelido da estação nem o grupo. Ver R-36.                                                                                                                          | Mudar (decisão 6)      |
-| R-62a  | Com o AD ligado, nome e e-mail vêm do AD e a pessoa não pode editá-los em Configurações › Perfil (senão poderia lançar com o nome de outra pessoa). No login provisório essa edição ainda existe.                                   | Mudar (pendente do AD) |
+| R-62a  | Nome e e-mail vêm do AD a cada login, e a pessoa não pode editá-los em Configurações › Perfil (senão poderia lançar com o nome de outra pessoa).                                                                                    | Mudar                  |
 | R-63   | Bloqueio progressivo de login após tentativas erradas (antigo: 5 erros → 30 s). Usar o rate limiter do Laravel/Fortify.                                                                                                             | Mudar                  |
 | R-64   | Sem configuração de acesso, o app **nega** acesso (antes ficava aberto).                                                                                                                                                            | Mudar                  |
 | R-65   | Sessão em cookie HttpOnly + SameSite, proteção CSRF, HTTPS com o certificado interno da TI.                                                                                                                                         | Mudar                  |
 | R-66   | Só a pasta `public/` fica exposta pelo Nginx.                                                                                                                                                                                       | Mudar                  |
 | R-67   | Registro de auditoria de cada conferência e importação (quem, quando, de → para).                                                                                                                                                   | Mudar (novo)           |
+| R-68   | Sem mouse nem teclado por 30 minutos em qualquer aba do app, a sessão é encerrada e a tela volta para o login. As estações são compartilhadas. A atualização automática não conta como uso.                                         | Mudar (novo)           |
 
 ## 8. O que sai
 
@@ -153,4 +154,4 @@ Origem: `5588ba1:backend/auth.py`, `5588ba1:server.py`.
 
 ## Perguntas abertas
 
-7. **Nomes técnicos dos grupos.** Confirmar com a TI o nome exato (CN) de cada grupo no AD.
+Nenhuma. A pergunta 7 (nome dos grupos no AD) foi respondida: `SCC_ADMIN`, `SCC_FATURAMENTO`, `SCC_RECEPCAO` e `SCC_USERS` (ver [07-autenticacao.md](07-autenticacao.md)).

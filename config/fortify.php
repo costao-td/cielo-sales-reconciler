@@ -1,7 +1,5 @@
 <?php
 
-use Laravel\Fortify\Features;
-
 return [
 
     /*
@@ -45,7 +43,8 @@ return [
     |
     */
 
-    'username' => 'email',
+    // Login do AD (sAMAccountName), não o e-mail (R-60).
+    'username' => 'username',
 
     'email' => 'email',
 
@@ -116,8 +115,6 @@ return [
 
     'limiters' => [
         'login' => 'login',
-        'two-factor' => 'two-factor',
-        'passkeys' => 'passkeys',
     ],
 
     /*
@@ -131,23 +128,9 @@ return [
     |
     */
 
-    'views' => true,
-
-    /*
-    |--------------------------------------------------------------------------
-    | Passkeys
-    |--------------------------------------------------------------------------
-    |
-    | These settings configure Fortify's passkey (WebAuthn) support.
-    |
-    */
-
-    'passkeys' => [
-        'relying_party_id' => parse_url(config('app.url'), PHP_URL_HOST),
-        'allowed_origins' => [config('app.url')],
-        'user_handle_secret' => env('PASSKEYS_USER_HANDLE_SECRET', config('app.key')),
-        'timeout' => 60000,
-    ],
+    // A tela de login fica em routes/web.php. Com as telas do Fortify desligadas, a de
+    // confirmar senha (que conferiria a senha local) também não existe.
+    'views' => false,
 
     /*
     |--------------------------------------------------------------------------
@@ -160,17 +143,8 @@ return [
     |
     */
 
-    'features' => [
-        Features::resetPasswords(),
-        Features::emailVerification(),
-        Features::twoFactorAuthentication([
-            'confirm' => true,
-            'confirmPassword' => true,
-            // 'window' => 0
-        ]),
-        Features::passkeys([
-            'confirmPassword' => true,
-        ]),
-    ],
+    // Login só pelo AD (R-60): sem cadastro, recuperação ou troca de senha, verificação de
+    // e-mail, dois fatores ou passkeys. A senha e a conta são do AD.
+    'features' => [],
 
 ];

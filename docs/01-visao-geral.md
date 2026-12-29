@@ -24,6 +24,6 @@ O app não consulta o PMS: ele não confere se a venda foi mesmo lançada, só r
 | Admin       | Supervisão / TI       | Tudo. Desmarca venda de qualquer turno. O que marca fica com o turno "Admin". |
 | User        | Gerência, consulta    | Só leitura: vê tudo, não altera nada.                                         |
 
-Os perfis vão vir dos grupos do Active Directory. Até o login pelo AD ficar pronto, o perfil fica gravado no cadastro do usuário (ver [07-autenticacao.md](07-autenticacao.md)).
+Cada pessoa entra com o usuário e a senha do Active Directory, e o perfil vem do grupo dela no AD a cada login (ver [07-autenticacao.md](07-autenticacao.md)).
 
 As regras completas, com os códigos `R-xx` usados nos testes, estão em [06-catalogo-e-documentacao.md](06-catalogo-e-documentacao.md).

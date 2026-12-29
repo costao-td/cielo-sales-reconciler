@@ -19,15 +19,16 @@ As portas mudam com `APP_PORT`, `VITE_PORT` e `FORWARD_DB_PORT` no `.env`. Dentr
 Primeira vez:
 
 ```bash
-cp .env.example .env       # preencha DB_PASSWORD (qualquer senha; o container cria o usuário com ela)
+cp .env.example .env       # preencha DB_PASSWORD e as variáveis LDAP_* (ver abaixo)
 make up
 make install               # só se vendor/ ou node_modules/ não existirem
 make artisan c="key:generate"
 make migrate
-make seed                  # usuários de teste (só com APP_ENV=local)
 ```
 
 O banco de testes `cielo_reconciler_test` é criado por `docker/postgres/init/` na primeira subida do volume.
+
+Para entrar, use o seu usuário e a senha do AD. O computador precisa estar na rede da empresa ou na VPN, e o seu usuário, num dos grupos `SCC_*` ([07-autenticacao.md](07-autenticacao.md)). O container `app` já confia na CA interna (`LDAPTLS_CACERT` no compose). Não há usuários de teste.
 
 | Tarefa                   | Comando                       |
 | ------------------------ | ----------------------------- |
@@ -46,7 +47,7 @@ Se o `docker compose build` falhar com `500 Internal Server Error ... driver not
 
 ### Pré-requisitos
 
-- PHP 8.5 com as extensões `pdo_pgsql`, `intl`, `zip`, `gd`, `mbstring`, `xml`, `curl`
+- PHP 8.5 com as extensões `pdo_pgsql`, `intl`, `zip`, `gd`, `mbstring`, `xml`, `curl` e `ldap` (no Ubuntu, pacote `php8.5-ldap`; sem ela, o `composer install` recusa)
 - Composer 2
 - Node.js 22 ou mais novo (no WSL, instalado pelo `nvm`; o `npm` do Windows não serve)
 - PostgreSQL 18
@@ -71,12 +72,13 @@ cp .env.example .env
 composer install
 php artisan key:generate
 php artisan migrate
-php artisan db:seed        # usuários de teste (só com APP_ENV=local)
 npm install
 npm run build
 ```
 
-`composer setup` faz quase tudo isso de uma vez, mas não cria os bancos nem roda o seed.
+`composer setup` faz quase tudo isso de uma vez, mas não cria os bancos.
+
+Sem Docker, o PHP precisa da CA interna para o StartTLS do AD. Antes de subir o servidor, rode `export LDAPTLS_CACERT=$PWD/docker/certs/costao-hercules-ca.crt` no mesmo terminal.
 
 ### Dia a dia
 
@@ -92,8 +94,6 @@ npm run build
 | Build do front-end                     | `npm run build`                                  |
 | Regerar as rotas do front-end          | `php artisan wayfinder:generate --with-form`     |
 
-Usuários do `db:seed` (senha `password`): `faturamento@example.com`, `recepcao@example.com`, `admin@example.com`, `leitura@example.com`.
-
 Para testar a importação, use as planilhas fictícias de `tests/Fixtures/cielo/`.
 
 ## Variáveis do `.env`
@@ -101,12 +101,32 @@ Para testar a importação, use as planilhas fictícias de `tests/Fixtures/cielo
 | Variável                                            | Valor de desenvolvimento                                               | Observação                                          |
 | --------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------- |
 | `APP_NAME`                                          | `"Conferência Cielo"`                                                  | Também vira o título das páginas (`VITE_APP_NAME`). |
-| `APP_ENV`                                           | `local`                                                                | O `db:seed` só roda em `local`.                     |
+| `APP_ENV`                                           | `local`                                                                |                                                     |
 | `APP_KEY`                                           | gerada por `key:generate`                                              | Nunca versionar.                                    |
 | `APP_URL`                                           | `http://localhost:8000`                                                |                                                     |
-| `APP_LOCALE`                                        | `pt_BR`                                                                | Mensagens de login em `lang/pt_BR/auth.php`.        |
+| `APP_LOCALE`                                        | `pt_BR`                                                                | Mensagens do Laravel em `lang/pt_BR/`.              |
 | `DB_CONNECTION` … `DB_PASSWORD`                     | `pgsql`, `127.0.0.1`, `5432`, `cielo_reconciler`, `cielo`, (sua senha) | A senha só fica no `.env`.                          |
 | `SESSION_DRIVER`, `CACHE_STORE`, `QUEUE_CONNECTION` | `database`                                                             | Tudo no PostgreSQL.                                 |
+
+### Active Directory
+
+As mesmas variáveis do TD Academy, lidas por `config/ldap.php`:
+
+| Variável                  | Valor                                      | Observação                                                     |
+| ------------------------- | ------------------------------------------ | -------------------------------------------------------------- |
+| `LDAP_URL`                | `ldap://` + nome do controlador de domínio | Use o nome DNS, não o IP: o certificado é emitido para o nome. |
+| `LDAP_BASE_DN`            | o DN do domínio (`DC=...`)                 | Onde começa a busca pela pessoa.                               |
+| `LDAP_DOMAIN`             | o domínio do e-mail                        | O login `joao` vira `joao@<domínio>` no bind.                  |
+| `LDAP_START_TLS`          | `true`                                     | Criptografa a conexão antes de mandar a senha.                 |
+| `LDAP_TIMEOUT`            | `5`                                        | Segundos para conectar e buscar.                               |
+| `LDAP_ADMIN_GROUPS`       | `SCC_ADMIN`                                | Perfil Admin.                                                  |
+| `LDAP_FATURAMENTO_GROUPS` | `SCC_FATURAMENTO`                          | Perfil Faturamento.                                            |
+| `LDAP_RECEPCAO_GROUPS`    | `SCC_RECEPCAO`                             | Perfil Recepção.                                               |
+| `LDAP_USER_GROUPS`        | `SCC_USERS`                                | Perfil User (somente leitura).                                 |
+
+As variáveis de grupo levam o CN dos grupos do AD, separados por vírgula. Os valores da tabela já são o padrão de `config/ldap.php`, então só precisam ir para o `.env` se a TI mudar os nomes.
+
+Os testes não usam essas variáveis: o `phpunit.xml` deixa `LDAP_URL` vazio e os testes simulam o AD.
 
 O fuso horário (`America/Sao_Paulo`) está fixo em `config/app.php` e na conexão do banco (`config/database.php`), não no `.env`.
 

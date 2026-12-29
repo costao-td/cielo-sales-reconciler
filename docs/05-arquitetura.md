@@ -70,7 +70,11 @@ A planilha é lida e descartada; só as vendas ficam no banco. Fórmulas do arqu
 
 ### Atualização entre estações
 
-A tela Última data e o detalhe de uma data pedem os dados de novo a cada 4 segundos (`usePoll` do Inertia, mais devagar com a aba escondida). Não há WebSocket.
+A tela Última data e o detalhe de uma data pedem os dados de novo a cada 4 segundos enquanto a aba está visível (`usePoll` do Inertia, R-54). Não há WebSocket.
+
+### Login
+
+`POST /login` chega ao Fortify, que chama o `ActiveDirectoryAuthenticator`: StartTLS, bind com `usuario@dominio` e a senha da pessoa, busca pelo `sAMAccountName` e perfil pelos grupos do AD. O `ActiveDirectoryUserProvisioner` grava a pessoa em `users`, e o Fortify abre a sessão. A senha nunca é conferida no banco. Detalhes em [07-autenticacao.md](07-autenticacao.md).
 
 ### Tela Última data
 

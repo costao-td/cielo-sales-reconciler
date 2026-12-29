@@ -1,23 +1,16 @@
-import { Form, Head, Link } from '@inertiajs/react';
+import { Form, Head } from '@inertiajs/react';
 import { AlertCircle } from 'lucide-react';
 import { Button } from '@/components/costao/button';
 import { FormField, PasswordField, TextInput } from '@/components/costao/field';
 import { InlineAlert } from '@/components/costao/panel';
 import { Spinner } from '@/components/ui/spinner';
 import { store } from '@/routes/login';
-import { request } from '@/routes/password';
 
-type Props = {
-    status?: string;
-    canResetPassword: boolean;
-};
-
-export default function Login({ status, canResetPassword }: Props) {
+/** Login com o usuário e a senha do AD, os mesmos do computador (R-60). */
+export default function Login() {
     return (
         <>
             <Head title="Entrar" />
-
-            {status && <InlineAlert tone="ok">{status}</InlineAlert>}
 
             <Form
                 {...store.form()}
@@ -26,21 +19,22 @@ export default function Login({ status, canResetPassword }: Props) {
             >
                 {({ processing, errors }) => (
                     <>
-                        {errors.email && (
+                        {errors.username && (
                             <InlineAlert tone="danger">
                                 <AlertCircle />
-                                <span>{errors.email}</span>
+                                <span>{errors.username}</span>
                             </InlineAlert>
                         )}
 
-                        <FormField label="E-mail" htmlFor="email">
+                        <FormField label="Usuário" htmlFor="username">
                             <TextInput
-                                id="email"
-                                type="email"
-                                name="email"
+                                id="username"
+                                name="username"
                                 required
                                 autoFocus
                                 autoComplete="username"
+                                autoCapitalize="none"
+                                spellCheck={false}
                             />
                         </FormField>
 
@@ -48,16 +42,6 @@ export default function Login({ status, canResetPassword }: Props) {
                             label="Senha"
                             htmlFor="password"
                             error={errors.password}
-                            aside={
-                                canResetPassword && (
-                                    <Link
-                                        href={request()}
-                                        className="text-[13px] font-semibold text-brand hover:underline"
-                                    >
-                                        Esqueceu a senha?
-                                    </Link>
-                                )
-                            }
                         >
                             <PasswordField
                                 id="password"
@@ -67,14 +51,9 @@ export default function Login({ status, canResetPassword }: Props) {
                             />
                         </FormField>
 
-                        <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm font-medium select-none">
-                            <input
-                                type="checkbox"
-                                name="remember"
-                                className="size-4.5 cursor-pointer accent-brand"
-                            />
-                            Manter conectado
-                        </label>
+                        <p className="text-[13px] text-ink-muted">
+                            Use o mesmo usuário e senha do computador.
+                        </p>
 
                         <Button
                             type="submit"

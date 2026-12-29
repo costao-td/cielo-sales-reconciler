@@ -31,7 +31,12 @@ export default function HistoryShow({
     const importResult = usePage().flash.importResult;
     const [summary, setSummary] = useState<ImportResult | null>(null);
 
-    usePoll(4000, { only: ['sales', 'totals', 'activeDate'] });
+    // R-54: parada enquanto a aba está escondida.
+    usePoll(
+        4000,
+        { only: ['sales', 'totals', 'activeDate'] },
+        { background: 'pause' },
+    );
 
     useEffect(() => {
         if (importResult) {

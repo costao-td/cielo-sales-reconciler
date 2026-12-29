@@ -32,7 +32,7 @@ type Props = {
     can: { import: boolean };
 };
 
-/** Atualização automática entre estações (R-54). Com a aba escondida o Inertia reduz o ritmo. */
+/** Atualização automática entre estações (R-54), parada enquanto a aba está escondida. */
 const POLL_MS = 4000;
 
 export default function Today({
@@ -47,16 +47,20 @@ export default function Today({
     const importResult = usePage().flash.importResult;
     const [summary, setSummary] = useState<ImportResult | null>(null);
 
-    usePoll(POLL_MS, {
-        only: [
-            'activeDate',
-            'sales',
-            'totals',
-            'pendingBefore',
-            'latestImport',
-            'importsToday',
-        ],
-    });
+    usePoll(
+        POLL_MS,
+        {
+            only: [
+                'activeDate',
+                'sales',
+                'totals',
+                'pendingBefore',
+                'latestImport',
+                'importsToday',
+            ],
+        },
+        { background: 'pause' },
+    );
 
     // O flash só vem na resposta da importação; guardamos no estado para o resumo não
     // sumir na próxima atualização automática.

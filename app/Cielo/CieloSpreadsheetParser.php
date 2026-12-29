@@ -2,6 +2,8 @@
 
 namespace App\Cielo;
 
+use Brick\Math\BigDecimal;
+use Carbon\CarbonImmutable;
 use PhpOffice\PhpSpreadsheet\Exception as SpreadsheetException;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -42,12 +44,15 @@ final class CieloSpreadsheetParser
         $columns = $this->mapColumns($header);
         $orderColumn = array_search(self::HEADER_MARKER, $header, true);
 
+        // Data do calendário, não o dia operacional: a venda das 00:30 já é de hoje.
+        $today = CarbonImmutable::now()->format('Y-m-d');
+
         $sales = [];
         $ignored = 0;
         $invalid = 0;
         $fallbackCounter = [];
 
-        foreach (array_slice($rows, $headerIndex + 1) as $row) {
+        foreach (array_slice($rows, $headerIndex + 1, preserve_keys: true) as $index => $row) {
             if (! self::hasAnyValue($row)) {
                 continue; // R-04
             }
@@ -60,8 +65,8 @@ final class CieloSpreadsheetParser
             }
 
             $saleDate = CellValue::date($this->cell($row, $columns, 'sale_date'));
-            if ($saleDate === null) {
-                $invalid++; // R-09a: ex. linha de totais no fim do relatório
+            if ($saleDate === null || $saleDate > $today) {
+                $invalid++; // R-09a: ex. linha de totais, ou data futura que viraria a "Última data"
 
                 continue;
             }
@@ -78,10 +83,37 @@ final class CieloSpreadsheetParser
             $tid = CellValue::text($this->cell($row, $columns, 'tid'))
                 ?? self::fallbackTid($fields, $fallbackCounter);
 
-            $sales[] = new ParsedSale($tid, ...$fields);
+            $sale = new ParsedSale($tid, ...$fields);
+            self::assertFitsColumns($sale, $index + 1); // o índice começa em 0; a planilha, na linha 1
+            $sales[] = $sale;
         }
 
         return new SaleBatch($sales, $ignored, $invalid);
+    }
+
+    /**
+     * Valor que não cabe na coluna de sales (ver a migration create_sales_table) faria o
+     * PostgreSQL recusar a gravação, e a pessoa veria um erro 500. Aqui vira uma mensagem.
+     */
+    private static function assertFitsColumns(ParsedSale $sale, int $line): void
+    {
+        foreach ([
+            ['TID', $sale->tid, 64],
+            ['Forma de pagamento', $sale->paymentMethod, 100],
+            ['Bandeira', $sale->cardBrand, 50],
+        ] as [$label, $value, $max]) {
+            if (mb_strlen($value ?? '') > $max) {
+                throw new InvalidSpreadsheetException("Linha {$line}: {$label} com mais de {$max} caracteres.");
+            }
+        }
+
+        if (abs($sale->installments ?? 0) > 32767) { // smallint
+            throw new InvalidSpreadsheetException("Linha {$line}: Quantidade total de parcelas acima do limite.");
+        }
+
+        if (BigDecimal::of($sale->grossAmount)->abs()->isGreaterThan('9999999999.99')) { // numeric(12,2)
+            throw new InvalidSpreadsheetException("Linha {$line}: Valor bruto acima do limite.");
+        }
     }
 
     /** @return array<int, array<int, mixed>> */

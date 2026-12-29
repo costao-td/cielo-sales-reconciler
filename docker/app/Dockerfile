@@ -11,10 +11,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libzip-dev \
         libicu-dev \
         libpng-dev \
+        libldap2-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Extensões exigidas pelo Laravel com PostgreSQL e pelo PhpSpreadsheet (gd, zip).
-RUN docker-php-ext-install pdo_pgsql intl zip gd
+# Extensões exigidas pelo Laravel com PostgreSQL, pelo PhpSpreadsheet (gd, zip) e pelo
+# login no Active Directory (ldap).
+RUN docker-php-ext-configure ldap --with-libdir="lib/$(uname -m)-linux-gnu" \
+    && docker-php-ext-install pdo_pgsql intl zip gd ldap
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 

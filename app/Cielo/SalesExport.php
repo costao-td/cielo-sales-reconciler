@@ -5,6 +5,7 @@ namespace App\Cielo;
 use App\Models\Sale;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
+use PhpOffice\PhpSpreadsheet\Cell\StringValueBinder;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 
@@ -25,6 +26,10 @@ final class SalesExport
     public static function build(Collection $sales): Spreadsheet
     {
         $spreadsheet = new Spreadsheet;
+        // Texto da planilha importada ou do nome da pessoa entra como texto: um valor que
+        // começa com "=" não vira fórmula no Excel de quem abre o arquivo. O false mantém
+        // número como número, para o valor bruto continuar somável.
+        $spreadsheet->setValueBinder((new StringValueBinder)->setNumericConversion(false));
         $sheet = $spreadsheet->getActiveSheet()->setTitle('Vendas');
         $sheet->fromArray(self::HEADERS);
 

@@ -42,10 +42,10 @@ artisan: ## Roda um comando artisan: make artisan c="route:list"
 migrate: ## Roda as migrations
 	$(APP) php artisan migrate
 
-seed: ## Cria os usuários de desenvolvimento
+seed: ## Roda os seeders (não há usuários de teste: o login é pelo AD)
 	$(APP) php artisan db:seed
 
-fresh: ## Apaga o banco de desenvolvimento e recria com os usuários
+fresh: ## Apaga o banco de desenvolvimento e recria as tabelas
 	$(APP) php artisan migrate:fresh --seed
 
 test: ## Roda os testes

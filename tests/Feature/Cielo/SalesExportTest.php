@@ -3,6 +3,7 @@
 use App\Enums\Role;
 use App\Models\Sale;
 use App\Models\User;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 it('R-57 exporta a data em .xlsx com status, quem lançou e totais', function () {
@@ -44,4 +45,24 @@ it('R-57 exporta a data em .xlsx com status, quem lançou e totais', function ()
 
 it('R-57 data sem vendas não exporta', function () {
     $this->actingAs(User::factory()->create())->get(route('sales.export', '2026-12-01'))->assertNotFound();
+});
+
+it('R-57 texto que começa com "=" sai como texto, não como fórmula', function () {
+    $ana = User::factory()->role(Role::Faturamento)->create(['name' => '=1+1']);
+    Sale::factory()->reconciledBy($ana)->create([
+        'tid' => '=1+2',
+        'payment_method' => '=HYPERLINK("http://site-falso","Abrir")',
+        'card_brand' => '=1+3',
+    ]);
+
+    $response = $this->actingAs($ana)->get(route('sales.export', '2026-12-15'));
+
+    $path = sys_get_temp_dir().'/export_'.bin2hex(random_bytes(4)).'.xlsx';
+    file_put_contents($path, $response->streamedContent());
+    $sheet = IOFactory::load($path)->getActiveSheet();
+
+    foreach (['C2' => '=HYPERLINK("http://site-falso","Abrir")', 'E2' => '=1+3', 'G2' => '=1+2', 'J2' => '=1+1'] as $cell => $text) {
+        expect($sheet->getCell($cell)->getDataType())->toBe(DataType::TYPE_STRING)
+            ->and($sheet->getCell($cell)->getValue())->toBe($text);
+    }
 });

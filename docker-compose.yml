@@ -20,6 +20,9 @@ services:
             # conseguir trocar para o banco de testes.
             DB_HOST: postgres
             DB_PORT: '5432'
+            # Autoridade certificadora interna do Costão: permite conferir o
+            # certificado do AD no StartTLS sem desligar a verificação.
+            LDAPTLS_CACERT: /var/www/html/docker/certs/costao-hercules-ca.crt
         # --no-reload: o servidor mantém as variáveis acima em vez de reler o .env.
         command:
             [

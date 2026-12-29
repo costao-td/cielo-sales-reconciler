@@ -13,10 +13,11 @@ Laravel 13 · Inertia 3 · React 19 (TypeScript) · Tailwind 4 · PostgreSQL 18 
 - **Importação da planilha "Detalhado de vendas"** (`.xlsx`/`.xls`), pelo botão ou arrastando o arquivo. Pedidos `res…` e `PAY…` são descartados.
 - **Mesclagem pelo TID:** uma nova importação nunca apaga o que já foi marcado. Valor diferente para um TID existente gera alerta de divergência, sem sobrescrever.
 - **Tela Última data** com a data de venda mais recente, totais em decimal exato, filtros, busca, cópia da célula com um clique e aviso de pendências em datas anteriores.
+- **Login pelo Active Directory**, com o mesmo usuário e senha do computador. O perfil vem do grupo de cada pessoa no AD.
 - **Conferência por turno:** grava quem lançou, o turno e a hora do servidor. Só o mesmo turno ou um Admin desmarca. Toda marcação fica em auditoria.
 - **Todas as datas**, com conferência tardia, mesclagem de planilha revisada e busca em todas as datas.
 - **Impressão** A4 só das vendas lançadas e **exportação** para Excel com totais.
-- **Atualização automática** entre estações a cada 4 segundos.
+- **Atualização automática** entre estações a cada 4 segundos e **saída automática** depois de 30 minutos sem uso.
 - **Estrutura para integrações:** o importador aceita lotes de qualquer origem (planilha hoje; API da Cielo no futuro).
 
 ![Todas as datas](docs/screenshots/historico.png)
@@ -43,18 +44,18 @@ cp .env.example .env        # preencha DB_PASSWORD
 make up
 make artisan c="key:generate"
 make migrate
-make seed                   # usuários de teste, senha "password"
 make test
 ```
 
-Sem Docker: PHP 8.5, Composer 2, Node.js 22+, PostgreSQL 18 (banco `cielo_reconciler` e `cielo_reconciler_test`, usuário `cielo`).
+Para entrar, use o seu usuário e a senha do AD, na rede da empresa ou na VPN. O usuário precisa estar num dos grupos `SCC_*`.
+
+Sem Docker: PHP 8.5 com a extensão `ldap`, Composer 2, Node.js 22+, PostgreSQL 18 (banco `cielo_reconciler` e `cielo_reconciler_test`, usuário `cielo`).
 
 ```bash
 cp .env.example .env        # preencha DB_PASSWORD
 composer install
 php artisan key:generate
 php artisan migrate
-php artisan db:seed         # usuários de teste, senha "password"
 npm install && npm run build
 php artisan serve
 ```
@@ -68,6 +69,7 @@ app/Cielo/          regras: leitura da planilha, importação, conferência, his
 app/Http/           controllers, SaleResource, middleware do Inertia
 app/Models/         Sale, Import, SaleDivergence, ReconciliationEvent, User
 app/Policies/       SalePolicy (quem importa, marca e desmarca)
+app/Services/       login no Active Directory (bind, perfil pelos grupos)
 database/           migrations, factories, seeder
 resources/js/       páginas React, componentes do padrão Costão, formatação
 resources/css/      tokens visuais e impressão

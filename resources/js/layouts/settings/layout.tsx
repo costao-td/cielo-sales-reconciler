@@ -6,18 +6,12 @@ import { Separator } from '@/components/ui/separator';
 import { useCurrentUrl } from '@/hooks/use-current-url';
 import { cn, toUrl } from '@/lib/utils';
 import { edit } from '@/routes/profile';
-import { edit as editSecurity } from '@/routes/security';
 import type { NavItem } from '@/types';
 
 const sidebarNavItems: NavItem[] = [
     {
         title: 'Perfil',
         href: edit(),
-        icon: null,
-    },
-    {
-        title: 'Segurança',
-        href: editSecurity(),
         icon: null,
     },
 ];
@@ -29,7 +23,7 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
         <div className="px-4 py-6">
             <Heading
                 title="Configurações"
-                description="Seu perfil e a segurança da conta"
+                description="Seus dados do Active Directory"
             />
 
             <div className="flex flex-col lg:flex-row lg:space-x-12">

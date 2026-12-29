@@ -1,6 +1,6 @@
 # Rotas e API
 
-Todas as rotas do app exigem login e e-mail verificado (`auth`, `verified`). Não há API pública: as telas falam com o Laravel pelo Inertia.
+Todas as rotas do app exigem login (`auth`). Não há API pública: as telas falam com o Laravel pelo Inertia.
 
 ## Páginas
 
@@ -46,6 +46,13 @@ Cada venda vem no formato de `app/Http/Resources/SaleResource.php`, com `can_tog
 
 No front-end, as URLs vêm das funções geradas pelo Wayfinder (`@/routes/...`). Depois de mudar uma rota, rode `php artisan wayfinder:generate --with-form`.
 
-## Rotas do starter kit
+## Login e Configurações
 
-Configurações (`/settings/profile`, `/settings/security`, `/settings/password`), login, recuperação de senha, verificação de e-mail, dois fatores e passkeys (`/.well-known/passkey-endpoints`) vêm do Fortify e do starter kit. A lista completa sai de `php artisan route:list`.
+| Método | URL                 | Nome           | O que faz                                                 |
+| ------ | ------------------- | -------------- | --------------------------------------------------------- |
+| GET    | `/login`            | `login`        | Tela de login (`routes/web.php`, página `auth/login.tsx`) |
+| POST   | `/login`            | `login.store`  | Fortify: confere usuário e senha no AD e abre a sessão    |
+| POST   | `/logout`           | `logout`       | Encerra a sessão                                          |
+| GET    | `/settings/profile` | `profile.edit` | Perfil com os dados do AD, só leitura (R-62a)             |
+
+Não existem cadastro, recuperação ou troca de senha, verificação de e-mail, dois fatores, passkeys, nem edição ou exclusão do perfil (ver [07-autenticacao.md](07-autenticacao.md)). O Fortify ainda registra `POST /user/confirm-password` e `GET /user/confirmed-password-status`, mas nenhuma tela usa. A lista completa sai de `php artisan route:list`.

@@ -4,12 +4,13 @@
 
 `docker-compose.yml` e a pasta `docker/` montam o ambiente local: `app` (PHP 8.5 com `php artisan serve`), `vite` (mesma imagem, `npm run dev`) e `postgres` (PostgreSQL 18). Uso e portas em [04-como-rodar-localmente.md](04-como-rodar-localmente.md). Decisão registrada em [adr/0003](adr/0003-docker-para-desenvolvimento.md).
 
-| Arquivo                                            | Papel                                                                       |
-| -------------------------------------------------- | --------------------------------------------------------------------------- |
-| `docker/app/Dockerfile`                            | PHP 8.5 CLI, extensões `pdo_pgsql`, `intl`, `zip`, `gd`, Composer e Node 26 |
-| `docker/app/php.ini`                               | Limite de upload (10M/12M), memória e fuso                                  |
-| `docker/postgres/init/01-create-test-database.sql` | Cria `cielo_reconciler_test` na primeira subida do volume                   |
-| `Makefile`                                         | Atalhos (`make up`, `make test`, `make pint`…)                              |
+| Arquivo                                            | Papel                                                                               |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `docker/app/Dockerfile`                            | PHP 8.5 CLI, extensões `pdo_pgsql`, `intl`, `zip`, `gd`, `ldap`, Composer e Node 26 |
+| `docker/certs/costao-hercules-ca.crt`              | Certificado público da CA interna; o compose aponta `LDAPTLS_CACERT` para ele       |
+| `docker/app/php.ini`                               | Limite de upload (10M/12M), memória e fuso                                          |
+| `docker/postgres/init/01-create-test-database.sql` | Cria `cielo_reconciler_test` na primeira subida do volume                           |
+| `Makefile`                                         | Atalhos (`make up`, `make test`, `make pint`…)                                      |
 
 Esse compose não é usado em produção.
 
@@ -52,7 +53,8 @@ Além das de [04-como-rodar-localmente.md](04-como-rodar-localmente.md):
 ### Pontos de atenção
 
 - **Upload:** `upload_max_filesize` ≥ 10M e `post_max_size` ≥ 12M no PHP-FPM; `client_max_body_size 12m` no Nginx.
-- **Extensões do PHP:** `pdo_pgsql`, `intl`, `zip`, `gd`, `mbstring`, `xml`, `curl` (e `ldap` quando o login pelo AD entrar).
+- **Extensões do PHP:** `pdo_pgsql`, `intl`, `zip`, `gd`, `mbstring`, `xml`, `curl` e `ldap`.
+- **Active Directory:** a VM precisa alcançar o controlador de domínio na porta 389, pelo nome DNS. Para o PHP-FPM confiar no certificado do AD mesmo com `clear_env = yes`, faça como o TD Academy: copie `docker/certs/costao-hercules-ca.crt` para `/usr/local/share/ca-certificates/`, rode `update-ca-certificates` e aponte `TLS_CACERT /etc/ssl/certs/ca-certificates.crt` no `/etc/ldap/ldap.conf`. As variáveis `LDAP_*` estão em [04-como-rodar-localmente.md](04-como-rodar-localmente.md).
 - **Fuso:** o app e a conexão do banco usam `America/Sao_Paulo`; o relógio da VM deve estar sincronizado (NTP).
 - **Proxy:** se houver proxy reverso na frente do Nginx, configurar os proxies confiáveis do Laravel; sem isso, o IP do visitante e o HTTPS não são reconhecidos.
 - **Filas e agendador:** o app não usa fila nem tarefas agendadas por enquanto.

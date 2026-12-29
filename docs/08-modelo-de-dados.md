@@ -14,10 +14,11 @@ erDiagram
 
     users {
         bigint id PK
-        string name
-        string email UK
-        string role "faturamento | recepcao | admin | user"
-        string password
+        string username UK "login do AD (sAMAccountName)"
+        string name "do AD"
+        string email UK "do AD"
+        string role "faturamento | recepcao | admin | user (grupo do AD)"
+        string password "aleatória, nunca usada"
     }
     imports {
         bigint id PK
@@ -77,12 +78,13 @@ erDiagram
 | `imports`                      | Cada lote importado e o resumo da mesclagem.                                                                                                       |
 | `sale_divergences`             | Campo que chegou diferente numa reimportação. A venda não muda; o app só avisa. Uma divergência igual não é gravada duas vezes.                    |
 | `reconciliation_events`        | Auditoria: cada marcação e desmarcação. Só recebe inserções.                                                                                       |
-| `users`                        | Pessoas e perfil. Tabelas do Fortify ao redor: `passkeys`, `password_reset_tokens`, `sessions`.                                                    |
+| `users`                        | Quem já entrou pelo AD (login em `username`). As sessões ficam em `sessions`.                                                                      |
 | `cache`, `cache_locks`, `jobs` | Cache, trava da importação e fila do Laravel.                                                                                                      |
 
 ## Regras garantidas pelo banco
 
 - `sales.tid` UNIQUE.
+- `users.username` único sem diferenciar maiúsculas (índice em `lower(username)`).
 - `sales_reconciliation_consistent` (CHECK): `reconciled_at`, `reconciled_by_name` e `reconciled_shift` ficam todos preenchidos ou todos vazios.
 - `sales_reconciled_shift_valid` (CHECK): turno só pode ser Faturamento, Recepção ou Admin.
 - `sales.import_id` com `restrict` ao apagar a importação; divergências e eventos apagam junto com a venda.

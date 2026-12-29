@@ -118,3 +118,25 @@ it('R-07 lê data serial e hora fracionária do Excel', function () {
         ->and($sale->saleTime)->toBe('12:00')
         ->and($sale->grossAmount)->toBe('250.50');
 });
+
+it('R-09a recusa valor que não cabe na coluna do banco e aponta a linha', function (int $column, mixed $value, string $message) {
+    $row = ['15/12/2026', '09:10', 'Crédito', 1, 'Visa', '100,00', '1', 'TID-1'];
+    $row[$column] = $value;
+
+    expect(fn () => $this->parser->parse(makeCieloSheet([$row])))
+        ->toThrow(InvalidSpreadsheetException::class, $message);
+})->with([
+    'TID' => [7, str_repeat('A', 65), 'Linha 4: TID com mais de 64 caracteres.'],
+    'forma de pagamento' => [2, str_repeat('A', 101), 'Linha 4: Forma de pagamento com mais de 100 caracteres.'],
+    'bandeira' => [4, str_repeat('A', 51), 'Linha 4: Bandeira com mais de 50 caracteres.'],
+    'parcelas' => [3, 40000, 'Linha 4: Quantidade total de parcelas acima do limite.'],
+    'valor bruto' => [5, '12.345.678.901,00', 'Linha 4: Valor bruto acima do limite.'],
+]);
+
+it('R-09a aceita valores no limite das colunas', function () {
+    $path = makeCieloSheet([[
+        '15/12/2026', '09:10', str_repeat('A', 100), 32767, str_repeat('B', 50), '9.999.999.999,99', '1', str_repeat('C', 64),
+    ]]);
+
+    expect($this->parser->parse($path)->sales)->toHaveCount(1);
+});

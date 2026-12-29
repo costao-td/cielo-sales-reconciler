@@ -20,16 +20,20 @@ app/
 │   └── BusinessDay.php            # Dia operacional (06:00 às 05:59)
 ├── Enums/                         # Role (perfil), Shift (turno), ImportSource (origem do lote)
 ├── Http/
-│   ├── Controllers/               # Today, History, Import, Reconciliation, SalesExport (+ Settings do starter)
+│   ├── Controllers/               # Today, History, Import, Reconciliation, SalesExport, Settings/Profile
 │   ├── Middleware/HandleInertiaRequests.php  # Dados compartilhados com todas as páginas
 │   └── Resources/SaleResource.php # Formato da venda enviado para a tela
 ├── Models/                        # Sale, Import, SaleDivergence, ReconciliationEvent, User
-└── Policies/SalePolicy.php        # Quem importa, marca e desmarca
+├── Policies/SalePolicy.php        # Quem importa, marca e desmarca
+├── Providers/FortifyServiceProvider.php  # Liga o login do Fortify ao AD e limita as tentativas
+└── Services/ActiveDirectory/      # Login no AD: bind, perfil pelos grupos e cadastro em users
+
+config/ldap.php                    # Endereço do AD, StartTLS e grupos de cada perfil
 
 database/
 ├── migrations/                    # Tabelas (ver 08-modelo-de-dados.md)
 ├── factories/                     # Dados falsos para testes
-└── seeders/DatabaseSeeder.php     # Usuários de desenvolvimento, um por perfil (só APP_ENV=local)
+└── seeders/DatabaseSeeder.php     # Vazio: sem usuários de teste, o login é pelo AD
 
 resources/
 ├── css/app.css                    # Tokens do padrão Costão e regras de impressão
@@ -39,8 +43,9 @@ resources/
 │   │   ├── layout/topbar.tsx      # Barra superior navy
 │   │   ├── costao/                # Botão, painel, status, alerta e campos do padrão Costão
 │   │   ├── sales/                 # Tabela, cartões, importação, resumo, impressão, exportação
-│   │   └── ui/                    # Componentes do starter kit (usados nas Configurações)
+│   │   └── ui/                    # Componentes do starter kit (botão, separador, tooltip, avisos)
 │   ├── layouts/                   # app-layout (topbar), auth (login dividido), settings
+│   ├── hooks/                     # use-idle-logout.ts (saída automática, R-68) e hooks do starter kit
 │   ├── lib/                       # format.ts (moeda, datas), clipboard.ts (copiar sem HTTPS)
 │   ├── types/                     # Tipos das props (sales.ts, auth.ts…)
 │   ├── routes/, actions/          # Gerados pelo Wayfinder (não editar, fora do Git)
@@ -48,19 +53,21 @@ resources/
 └── views/app.blade.php            # HTML base
 
 routes/web.php                     # Rotas do app (ver 09-rotas-e-api.md)
-routes/settings.php                # Rotas de Configurações do starter kit
+routes/settings.php                # Configurações › Perfil (só leitura)
 
 docker/
-├── app/Dockerfile                 # Imagem de desenvolvimento: PHP 8.5, Composer e Node 26
+├── app/Dockerfile                 # Imagem de desenvolvimento: PHP 8.5 (com ldap), Composer e Node 26
 ├── app/php.ini                    # Upload, memória e fuso
+├── certs/costao-hercules-ca.crt   # Certificado público da CA interna (StartTLS do AD)
 └── postgres/init/                 # Cria o banco de testes na primeira subida
 docker-compose.yml                 # app + vite + postgres (só desenvolvimento)
 Makefile                           # Atalhos do Docker (make help)
 
 tests/
 ├── Feature/Cielo/                 # Importação, conferência, Última data, Todas as datas, exportação
-├── Feature/Auth, Feature/Settings # Testes do starter kit
+├── Feature/Auth, Feature/Settings # Login pelo AD (com o AD simulado), limites e perfil
 ├── Unit/Cielo/                    # Leitura de planilha, moeda, datas, dia operacional
+├── Unit/Auth/                     # Perfil pelos grupos do AD e escape do login
 ├── Fixtures/cielo/                # Planilhas fictícias da Cielo (únicas .xlsx permitidas no Git)
 └── Pest.php                       # Helpers: cieloFixture(), makeCieloSheet()
 

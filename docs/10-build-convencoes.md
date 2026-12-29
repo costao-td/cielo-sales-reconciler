@@ -28,7 +28,10 @@ Antes de considerar uma mudança pronta, essas checagens precisam passar.
 
 ## Segurança
 
+- Login só pelo AD, com StartTLS e o certificado da CA interna conferido. O app não guarda senha de ninguém e não tem login local (ver [07-autenticacao.md](07-autenticacao.md)).
+- Nenhum teste fala com o AD de verdade: o `phpunit.xml` deixa `LDAP_URL` vazio e os testes simulam o AD.
 - A planilha é lida com os leitores de Excel do PhpSpreadsheet, sem executar fórmulas (uma fórmula como `WEBSERVICE` faria o servidor acessar URLs escolhidas por quem montou o arquivo).
+- A exportação grava texto como texto (`StringValueBinder` em `SalesExport`): um valor que começa com `=`, vindo da planilha ou do nome da pessoa, não vira fórmula no Excel de quem abre o arquivo.
 - Upload limitado a `.xlsx`/`.xls` e 10 MB; o conteúdo é conferido pelo leitor, não só pela extensão.
 - O usuário do banco (`cielo`) não é administrador nem cria bancos.
 - Toda marcação e desmarcação fica em `reconciliation_events`.
@@ -37,7 +40,7 @@ Antes de considerar uma mudança pronta, essas checagens precisam passar.
 
 **Nova coluna da Cielo**
 
-1. Incluir o nome em `CieloSpreadsheetParser::COLUMNS`.
+1. Incluir o nome em `CieloSpreadsheetParser::COLUMNS` e, se a coluna tiver limite de tamanho, em `CieloSpreadsheetParser::assertFitsColumns()`.
 2. Migration nova em `sales` (conferir a ordem do nome do arquivo, ver [08-modelo-de-dados.md](08-modelo-de-dados.md)).
 3. `ParsedSale`, `SalesImporter::newRow()` e `diff()`, `SaleResource`, `types/sales.ts`, tabela, impressão e exportação.
 4. Teste com uma planilha que tenha a coluna.
