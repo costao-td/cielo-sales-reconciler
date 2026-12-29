@@ -72,14 +72,14 @@ export default function Today({
 
     return (
         <>
-            <Head title="Hoje" />
+            <Head title="Última data" />
 
             <div className="print:hidden">
                 {/* Cabeçalho da página (.page-header do Reserva). */}
                 <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
                     <div className="flex flex-col gap-1">
                         <div className="flex flex-wrap items-baseline gap-3">
-                            <h1>Hoje</h1>
+                            <h1>Última data</h1>
                             <span className="text-sm text-ink-muted">
                                 {activeDate
                                     ? `Vendas Cielo de ${formatDateHeader(activeDate)}`

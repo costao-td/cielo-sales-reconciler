@@ -36,13 +36,13 @@ export function ImportSummary({ result, onClose }: Props) {
                             A tela passou para{' '}
                             {formatDateBR(result.active_date)}. As vendas de{' '}
                             {formatDateBR(result.archived_previous_date)} seguem
-                            no Histórico.
+                            em Todas as datas.
                         </p>
                     )}
                     {result.routed_to_history.map((day) => (
                         <p key={day.date} className="font-normal">
-                            {formatDateBR(day.date)} (Histórico): {day.added}{' '}
-                            nova(s),{' '}
+                            {formatDateBR(day.date)} (Todas as datas):{' '}
+                            {day.added} nova(s),{' '}
                             {day.preserved_done + day.preserved_pending} já
                             existente(s)
                         </p>

@@ -91,10 +91,10 @@ export default function HistoryIndex({
 
     return (
         <>
-            <Head title="Histórico" />
+            <Head title="Todas as datas" />
 
             <div className="mb-7 flex flex-col gap-1">
-                <h1>Histórico</h1>
+                <h1>Todas as datas</h1>
                 <p className="text-sm text-ink-muted">
                     Vendas por data de venda Cielo. Abra uma data para conferir
                     pendências ou mesclar uma planilha revisada.
@@ -223,7 +223,7 @@ export default function HistoryIndex({
                                                 {formatDateHeader(day.date)}
                                                 {day.date === activeDate && (
                                                     <span className="ml-2 text-xs font-semibold text-gold">
-                                                        Hoje
+                                                        Última data
                                                     </span>
                                                 )}
                                             </p>

@@ -11,7 +11,7 @@ O fluxo do dia:
 3. Cada pessoa lança a venda no PMS e marca a caixa no app. O app grava quem marcou, o turno e a hora.
 4. Na troca de turno, uma nova importação traz as vendas mais recentes sem apagar o que o turno anterior já marcou.
 
-A tela **Hoje** mostra a data de venda mais recente. As datas anteriores ficam no **Histórico**, onde ainda dá para conferir pendências, mesclar uma planilha revisada, buscar em todas as datas, imprimir as lançadas e exportar para Excel.
+A tela **Última data** mostra a data de venda mais recente. Todas as datas, inclusive as anteriores, ficam em **Todas as datas**, onde ainda dá para conferir pendências, mesclar uma planilha revisada, buscar em todas as datas, imprimir as lançadas e exportar para Excel.
 
 O app não consulta o PMS: ele não confere se a venda foi mesmo lançada, só registra quem disse que lançou.
 

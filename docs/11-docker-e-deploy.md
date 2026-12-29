@@ -1,15 +1,30 @@
 # Docker e deploy
 
-O projeto não usa Docker. O deploy ainda não foi feito; esta página registra o plano e o que precisa ser conferido.
+## Docker (só desenvolvimento)
 
-## Plano
+`docker-compose.yml` e a pasta `docker/` montam o ambiente local: `app` (PHP 8.5 com `php artisan serve`), `vite` (mesma imagem, `npm run dev`) e `postgres` (PostgreSQL 18). Uso e portas em [04-como-rodar-localmente.md](04-como-rodar-localmente.md). Decisão registrada em [adr/0003](adr/0003-docker-para-desenvolvimento.md).
+
+| Arquivo                                            | Papel                                                                       |
+| -------------------------------------------------- | --------------------------------------------------------------------------- |
+| `docker/app/Dockerfile`                            | PHP 8.5 CLI, extensões `pdo_pgsql`, `intl`, `zip`, `gd`, Composer e Node 26 |
+| `docker/app/php.ini`                               | Limite de upload (10M/12M), memória e fuso                                  |
+| `docker/postgres/init/01-create-test-database.sql` | Cria `cielo_reconciler_test` na primeira subida do volume                   |
+| `Makefile`                                         | Atalhos (`make up`, `make test`, `make pint`…)                              |
+
+Esse compose não é usado em produção.
+
+## Deploy
+
+O deploy ainda não foi feito e o ambiente de produção ainda vai ser definido. As seções abaixo registram o plano inicial e o que precisa ser conferido.
+
+### Plano
 
 - Máquina virtual Linux da própria empresa, na rede interna.
 - Nginx servindo só a pasta `public/` e repassando o PHP para o PHP-FPM.
 - PostgreSQL 18 na mesma VM ou num servidor de banco da TI (a definir). A versão deve ser a mesma do desenvolvimento.
 - HTTPS com o certificado interno que a TI já tem.
 
-## Passos de um deploy
+### Passos de um deploy
 
 ```bash
 composer install --no-dev --optimize-autoloader
@@ -22,7 +37,7 @@ php artisan view:cache
 
 O build do front-end baixa a fonte Montserrat da internet. Se a VM não tiver acesso à internet, gere o build em outra máquina e copie a pasta `public/build`.
 
-## Variáveis de produção
+### Variáveis de produção
 
 Além das de [04-como-rodar-localmente.md](04-como-rodar-localmente.md):
 
@@ -34,7 +49,7 @@ Além das de [04-como-rodar-localmente.md](04-como-rodar-localmente.md):
 | `SESSION_SECURE_COOKIE` | `true`                 |
 | `LOG_LEVEL`             | `warning` ou `error`   |
 
-## Pontos de atenção
+### Pontos de atenção
 
 - **Upload:** `upload_max_filesize` ≥ 10M e `post_max_size` ≥ 12M no PHP-FPM; `client_max_body_size 12m` no Nginx.
 - **Extensões do PHP:** `pdo_pgsql`, `intl`, `zip`, `gd`, `mbstring`, `xml`, `curl` (e `ldap` quando o login pelo AD entrar).

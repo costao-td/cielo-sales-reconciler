@@ -70,11 +70,11 @@ A planilha é lida e descartada; só as vendas ficam no banco. Fórmulas do arqu
 
 ### Atualização entre estações
 
-As telas Hoje e o detalhe do Histórico pedem os dados de novo a cada 4 segundos (`usePoll` do Inertia, mais devagar com a aba escondida). Não há WebSocket.
+A tela Última data e o detalhe de uma data pedem os dados de novo a cada 4 segundos (`usePoll` do Inertia, mais devagar com a aba escondida). Não há WebSocket.
 
-### Tela Hoje
+### Tela Última data
 
-Não há virada às 06:00 nem cópia de dados. "Hoje" é a maior data de venda gravada (`MAX(sale_date)`); o Histórico mostra todas as datas.
+Não há virada às 06:00 nem cópia de dados. "Última data" é a maior data de venda gravada (`MAX(sale_date)`); "Todas as datas" mostra todas.
 
 ## Integrações
 

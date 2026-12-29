@@ -71,14 +71,14 @@ erDiagram
 
 ## Tabelas
 
-| Tabela                         | Para que serve                                                                                                                         |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `sales`                        | Uma linha por venda. "Hoje" e "Histórico" são filtros sobre ela, por `sale_date`. `tid` é único: a mesma venda nunca entra duas vezes. |
-| `imports`                      | Cada lote importado e o resumo da mesclagem.                                                                                           |
-| `sale_divergences`             | Campo que chegou diferente numa reimportação. A venda não muda; o app só avisa. Uma divergência igual não é gravada duas vezes.        |
-| `reconciliation_events`        | Auditoria: cada marcação e desmarcação. Só recebe inserções.                                                                           |
-| `users`                        | Pessoas e perfil. Tabelas do Fortify ao redor: `passkeys`, `password_reset_tokens`, `sessions`.                                        |
-| `cache`, `cache_locks`, `jobs` | Cache, trava da importação e fila do Laravel.                                                                                          |
+| Tabela                         | Para que serve                                                                                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sales`                        | Uma linha por venda. "Última data" e "Todas as datas" são filtros sobre ela, por `sale_date`. `tid` é único: a mesma venda nunca entra duas vezes. |
+| `imports`                      | Cada lote importado e o resumo da mesclagem.                                                                                                       |
+| `sale_divergences`             | Campo que chegou diferente numa reimportação. A venda não muda; o app só avisa. Uma divergência igual não é gravada duas vezes.                    |
+| `reconciliation_events`        | Auditoria: cada marcação e desmarcação. Só recebe inserções.                                                                                       |
+| `users`                        | Pessoas e perfil. Tabelas do Fortify ao redor: `passkeys`, `password_reset_tokens`, `sessions`.                                                    |
+| `cache`, `cache_locks`, `jobs` | Cache, trava da importação e fila do Laravel.                                                                                                      |
 
 ## Regras garantidas pelo banco
 

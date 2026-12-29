@@ -41,7 +41,7 @@ export default function HistoryShow({
 
     return (
         <>
-            <Head title={`Histórico · ${date}`} />
+            <Head title={`Todas as datas · ${date}`} />
 
             <div className="print:hidden">
                 <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
@@ -51,7 +51,7 @@ export default function HistoryShow({
                             className="inline-flex items-center gap-1 text-[13px] text-ink-muted hover:text-brand"
                         >
                             <ChevronLeft className="size-4" />
-                            Histórico
+                            Todas as datas
                         </Link>
                         <div className="flex flex-wrap items-baseline gap-3">
                             <h1>Vendas Cielo de {formatDateHeader(date)}</h1>
@@ -60,7 +60,7 @@ export default function HistoryShow({
                                     href={today()}
                                     className="text-[13px] font-semibold text-brand hover:underline"
                                 >
-                                    É a data da tela Hoje
+                                    Esta é a última data
                                 </Link>
                             )}
                         </div>

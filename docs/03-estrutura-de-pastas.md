@@ -14,7 +14,7 @@ app/
 │   ├── ImportResult.php           # Resumo devolvido depois de importar
 │   ├── InvalidSpreadsheetException.php
 │   ├── SaleReconciler.php         # Marcar / desmarcar venda, com trava de linha e auditoria
-│   ├── SalesDay.php               # Vendas e totais de uma data (Hoje e detalhe do Histórico)
+│   ├── SalesDay.php               # Vendas e totais de uma data (Última data e detalhe de uma data)
 │   ├── SalesHistory.php           # Lista de datas e busca em todas as datas
 │   ├── SalesExport.php            # Planilha .xlsx de uma data
 │   └── BusinessDay.php            # Dia operacional (06:00 às 05:59)
@@ -50,8 +50,15 @@ resources/
 routes/web.php                     # Rotas do app (ver 09-rotas-e-api.md)
 routes/settings.php                # Rotas de Configurações do starter kit
 
+docker/
+├── app/Dockerfile                 # Imagem de desenvolvimento: PHP 8.5, Composer e Node 26
+├── app/php.ini                    # Upload, memória e fuso
+└── postgres/init/                 # Cria o banco de testes na primeira subida
+docker-compose.yml                 # app + vite + postgres (só desenvolvimento)
+Makefile                           # Atalhos do Docker (make help)
+
 tests/
-├── Feature/Cielo/                 # Importação, conferência, Hoje, Histórico, exportação
+├── Feature/Cielo/                 # Importação, conferência, Última data, Todas as datas, exportação
 ├── Feature/Auth, Feature/Settings # Testes do starter kit
 ├── Unit/Cielo/                    # Leitura de planilha, moeda, datas, dia operacional
 ├── Fixtures/cielo/                # Planilhas fictícias da Cielo (únicas .xlsx permitidas no Git)

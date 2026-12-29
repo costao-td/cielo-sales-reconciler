@@ -2,7 +2,7 @@
 
 Controle das vendas online da Cielo que a Recepção e o Faturamento do Costão do Santinho lançam à mão no PMS. A equipe importa a planilha da Cielo, marca cada venda conforme lança e vê, por turno, o que já foi lançado e o que falta.
 
-![Tela Hoje](docs/screenshots/hoje.png)
+![Tela Última data](docs/screenshots/hoje.png)
 
 ## Stack
 
@@ -12,14 +12,14 @@ Laravel 13 · Inertia 3 · React 19 (TypeScript) · Tailwind 4 · PostgreSQL 18 
 
 - **Importação da planilha "Detalhado de vendas"** (`.xlsx`/`.xls`), pelo botão ou arrastando o arquivo. Pedidos `res…` e `PAY…` são descartados.
 - **Mesclagem pelo TID:** uma nova importação nunca apaga o que já foi marcado. Valor diferente para um TID existente gera alerta de divergência, sem sobrescrever.
-- **Tela Hoje** com a data de venda mais recente, totais em decimal exato, filtros, busca, cópia da célula com um clique e aviso de pendências em datas anteriores.
+- **Tela Última data** com a data de venda mais recente, totais em decimal exato, filtros, busca, cópia da célula com um clique e aviso de pendências em datas anteriores.
 - **Conferência por turno:** grava quem lançou, o turno e a hora do servidor. Só o mesmo turno ou um Admin desmarca. Toda marcação fica em auditoria.
-- **Histórico** de todas as datas, com conferência tardia, mesclagem de planilha revisada e busca em todas as datas.
+- **Todas as datas**, com conferência tardia, mesclagem de planilha revisada e busca em todas as datas.
 - **Impressão** A4 só das vendas lançadas e **exportação** para Excel com totais.
 - **Atualização automática** entre estações a cada 4 segundos.
 - **Estrutura para integrações:** o importador aceita lotes de qualquer origem (planilha hoje; API da Cielo no futuro).
 
-![Histórico](docs/screenshots/historico.png)
+![Todas as datas](docs/screenshots/historico.png)
 
 ## Rotas
 
@@ -36,7 +36,18 @@ Detalhes em [docs/09-rotas-e-api.md](docs/09-rotas-e-api.md).
 
 ## Como rodar
 
-Pré-requisitos: PHP 8.5, Composer 2, Node.js 22+, PostgreSQL 18 (banco `cielo_reconciler` e `cielo_reconciler_test`, usuário `cielo`).
+Com Docker (app em `http://localhost:8081`):
+
+```bash
+cp .env.example .env        # preencha DB_PASSWORD
+make up
+make artisan c="key:generate"
+make migrate
+make seed                   # usuários de teste, senha "password"
+make test
+```
+
+Sem Docker: PHP 8.5, Composer 2, Node.js 22+, PostgreSQL 18 (banco `cielo_reconciler` e `cielo_reconciler_test`, usuário `cielo`).
 
 ```bash
 cp .env.example .env        # preencha DB_PASSWORD
@@ -81,7 +92,7 @@ Responsabilidade de cada pasta em [docs/03-estrutura-de-pastas.md](docs/03-estru
 | [08-modelo-de-dados](docs/08-modelo-de-dados.md)                 | Diagrama, tabelas e enums                      |
 | [09-rotas-e-api](docs/09-rotas-e-api.md)                         | Páginas, ações e camada de dados               |
 | [10-build-convencoes](docs/10-build-convencoes.md)               | Padrões de código, git, segurança e checklists |
-| [11-docker-e-deploy](docs/11-docker-e-deploy.md)                 | Plano de deploy e pontos de atenção            |
+| [11-docker-e-deploy](docs/11-docker-e-deploy.md)                 | Docker de desenvolvimento e plano de deploy    |
 | [adr/](docs/adr/)                                                | Decisões de arquitetura (ADR)                  |
 
 ## Licença

@@ -28,8 +28,8 @@ Todas as rotas do app exigem login e e-mail verificado (`auth`, `verified`). Nã
 
 | Página          | Props                                                                                          |
 | --------------- | ---------------------------------------------------------------------------------------------- |
-| Hoje            | `activeDate`, `sales`, `totals`, `pendingBefore`, `latestImport`, `importsToday`, `can.import` |
-| Histórico       | `days`, `activeDate`, `filters`, `search`, `searchLimit`                                       |
+| Última data     | `activeDate`, `sales`, `totals`, `pendingBefore`, `latestImport`, `importsToday`, `can.import` |
+| Todas as datas  | `days`, `activeDate`, `filters`, `search`, `searchLimit`                                       |
 | Detalhe da data | `date`, `activeDate`, `sales`, `totals`, `can.import`                                          |
 
 Cada venda vem no formato de `app/Http/Resources/SaleResource.php`, com `can_toggle` já calculado pela `SalePolicy`. Os tipos do front-end estão em `resources/js/types/sales.ts`.
@@ -38,7 +38,7 @@ Cada venda vem no formato de `app/Http/Resources/SaleResource.php`, com `can_tog
 
 | Classe           | Usada por                                                                    |
 | ---------------- | ---------------------------------------------------------------------------- |
-| `SalesDay`       | Hoje e detalhe da data (vendas e totais em decimal exato)                    |
+| `SalesDay`       | Última data e detalhe da data (vendas e totais em decimal exato)             |
 | `SalesHistory`   | Lista de datas e busca (`ILIKE` do PostgreSQL, curingas `%` e `_` escapados) |
 | `SalesImporter`  | `POST /importacoes`                                                          |
 | `SaleReconciler` | marcar e desmarcar                                                           |

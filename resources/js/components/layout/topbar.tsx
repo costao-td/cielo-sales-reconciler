@@ -22,8 +22,8 @@ type NavItem = {
 };
 
 const navItems: NavItem[] = [
-    { title: 'Hoje', href: today(), icon: CalendarCheck },
-    { title: 'Histórico', href: historyIndex(), icon: History },
+    { title: 'Última data', href: today(), icon: CalendarCheck },
+    { title: 'Todas as datas', href: historyIndex(), icon: History },
 ];
 
 /**

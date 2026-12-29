@@ -38,6 +38,14 @@ Versões instaladas em dezembro de 2026. As faixas aceitas estão em `composer.j
 
 Sessões, cache, trava de importação e fila usam o próprio PostgreSQL (drivers `database`), sem Redis.
 
+## Ambiente de desenvolvimento
+
+| Item           | Versão                 | Papel                                                                                                            |
+| -------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Docker Compose | v2 ou mais novo        | Sobe `app`, `vite` e `postgres` (`docker-compose.yml`, ver [ADR 0003](adr/0003-docker-para-desenvolvimento.md)). |
+| Imagem `app`   | `php:8.5-cli-bookworm` | PHP com `pdo_pgsql`, `intl`, `zip`, `gd`, Composer 2 e Node 26.                                                  |
+| `postgres`     | `postgres:18-alpine`   | Mesmo PostgreSQL 18 do projeto.                                                                                  |
+
 ## Fonte e marca
 
 Montserrat (400, 500, 600), baixada no build pelo `laravel-vite-plugin` e servida pelo próprio app, sem CDN. Logos oficiais em `public/images`, copiados do Reserva de Restaurantes.

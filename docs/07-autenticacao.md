@@ -29,12 +29,12 @@ Mensagens de login em português: `lang/pt_BR/auth.php`.
 
 Regras em `app/Policies/SalePolicy.php`. A tela só recebe pronto se cada venda pode ser clicada (`can_toggle`); quem decide é sempre o servidor.
 
-| Ação                                           | Faturamento             | Recepção             | Admin             | User |
-| ---------------------------------------------- | ----------------------- | -------------------- | ----------------- | ---- |
-| Ver Hoje, Histórico, busca, imprimir, exportar | sim                     | sim                  | sim               | sim  |
-| Importar planilha                              | sim                     | sim                  | sim               | não  |
-| Marcar venda                                   | sim (turno Faturamento) | sim (turno Recepção) | sim (turno Admin) | não  |
-| Desmarcar venda                                | só as do Faturamento    | só as da Recepção    | qualquer uma      | não  |
+| Ação                                                       | Faturamento             | Recepção             | Admin             | User |
+| ---------------------------------------------------------- | ----------------------- | -------------------- | ----------------- | ---- |
+| Ver Última data, Todas as datas, busca, imprimir, exportar | sim                     | sim                  | sim               | sim  |
+| Importar planilha                                          | sim                     | sim                  | sim               | não  |
+| Marcar venda                                               | sim (turno Faturamento) | sim (turno Recepção) | sim (turno Admin) | não  |
+| Desmarcar venda                                            | só as do Faturamento    | só as da Recepção    | qualquer uma      | não  |
 
 Uma recusa dentro da tela volta para a página com um aviso; fora do Inertia, responde 403.
 

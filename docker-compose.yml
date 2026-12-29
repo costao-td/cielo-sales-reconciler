@@ -1,0 +1,87 @@
+# Ambiente de desenvolvimento: app (Laravel) + vite + postgres.
+# As credenciais do banco vêm do .env (DB_DATABASE, DB_USERNAME, DB_PASSWORD).
+# Produção não usa este arquivo.
+services:
+    app:
+        build: docker/app
+        image: cielo-sales-reconciler-dev
+        container_name: cielo-app
+        restart: unless-stopped
+        user: '${UID:-1000}:${GID:-1000}'
+        working_dir: /var/www/html
+        ports:
+            - '127.0.0.1:${APP_PORT:-8081}:8000'
+        volumes:
+            - ./:/var/www/html
+        environment:
+            HOME: /tmp
+            APP_URL: http://localhost:${APP_PORT:-8081}
+            # Só host e porta. DB_DATABASE fica no .env para o phpunit.xml
+            # conseguir trocar para o banco de testes.
+            DB_HOST: postgres
+            DB_PORT: '5432'
+        # --no-reload: o servidor mantém as variáveis acima em vez de reler o .env.
+        command:
+            [
+                'php',
+                'artisan',
+                'serve',
+                '--host=0.0.0.0',
+                '--port=8000',
+                '--no-reload',
+            ]
+        depends_on:
+            postgres:
+                condition: service_healthy
+
+    vite:
+        build: docker/app
+        image: cielo-sales-reconciler-dev
+        container_name: cielo-vite
+        restart: unless-stopped
+        user: '${UID:-1000}:${GID:-1000}'
+        working_dir: /var/www/html
+        ports:
+            - '127.0.0.1:${VITE_PORT:-5174}:${VITE_PORT:-5174}'
+        volumes:
+            - ./:/var/www/html
+        environment:
+            HOME: /tmp
+            # Modo container do laravel-vite-plugin: escuta em 0.0.0.0 na porta VITE_PORT
+            # e grava "http://localhost:<porta>" em public/hot para o navegador.
+            LARAVEL_SAIL: '1'
+            VITE_PORT: ${VITE_PORT:-5174}
+            APP_URL: http://localhost:${APP_PORT:-8081}
+            DB_HOST: postgres
+            DB_PORT: '5432'
+        command: ['npm', 'run', 'dev']
+        depends_on:
+            - app
+
+    postgres:
+        image: postgres:18-alpine
+        container_name: cielo-postgres
+        restart: unless-stopped
+        ports:
+            - '127.0.0.1:${FORWARD_DB_PORT:-5436}:5432'
+        environment:
+            POSTGRES_DB: ${DB_DATABASE:-cielo_reconciler}
+            POSTGRES_USER: ${DB_USERNAME:-cielo}
+            POSTGRES_PASSWORD: ${DB_PASSWORD:?defina DB_PASSWORD no .env}
+            TZ: America/Sao_Paulo
+        volumes:
+            # A partir do Postgres 18 o volume é montado em /var/lib/postgresql.
+            - postgres_data:/var/lib/postgresql
+            - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+        healthcheck:
+            test:
+                [
+                    'CMD-SHELL',
+                    'pg_isready -U ${DB_USERNAME:-cielo} -d ${DB_DATABASE:-cielo_reconciler}',
+                ]
+            interval: 5s
+            timeout: 5s
+            retries: 10
+
+volumes:
+    postgres_data:
