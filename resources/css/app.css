@@ -1,0 +1,145 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@source '../views';
+
+/*
+ * Padrão visual dos sistemas do Costão, igual ao Reserva de Restaurantes
+ * (reservas-restaurantes/src/assets/css/tokens.css). Tema claro apenas.
+ */
+@theme {
+    --font-sans:
+        'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+        Helvetica, Arial, sans-serif;
+
+    /* Escala do Reserva: abaixo de 1600 px; acima, ver @media no fim do arquivo. */
+    --text-xs: 0.75rem; /* 12px */
+    --text-sm: 0.875rem; /* 14px */
+    --text-base: 0.9375rem; /* 15px */
+    --text-lg: 1.125rem; /* 18px */
+    --text-xl: 1.5rem; /* 24px */
+    --text-2xl: 1.875rem; /* 30px */
+
+    --breakpoint-nav: 56.25rem; /* 900px: abaixo disso a topbar vira menu */
+
+    /* Tokens semânticos (mesmos nomes do Reserva, sem o prefixo --color-). */
+    --color-brand: #002b4a;
+    --color-brand-hover: #1e3d5a;
+    --color-brand-soft: #d8e7f2;
+    --color-gold: #f59e0b;
+    --color-gold-soft: #fbae42;
+    --color-ink: #041624;
+    --color-ink-muted: #5e7280;
+    --color-ink-subtle: #b4c2cc;
+    --color-line: #e4eaf0;
+    --color-line-input: #5e7280;
+    --color-surface: #f5f8fa;
+    --color-canvas: #f7f8fc;
+    --color-ok: #679647;
+    --color-ok-ink: #284a10;
+    --color-ok-soft: rgb(103 150 71 / 0.11);
+    --color-warn: #ee7523;
+    --color-warn-ink: #9c470e;
+    --color-warn-soft: rgb(238 117 35 / 0.11);
+    --color-danger: #a31111;
+    --color-danger-hover: #870d0d;
+    --color-danger-soft: rgb(163 17 17 / 0.08);
+    --color-info: #008bbe;
+    --color-info-ink: #00455e;
+    --color-info-soft: rgb(0 139 190 / 0.1);
+
+    --radius-sm: 8px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 16px;
+
+    --shadow-sm: 0 1px 2px rgb(4 22 36 / 0.04);
+    --shadow-md: 0 8px 24px -12px rgb(0 43 74 / 0.14);
+    --shadow-modal: 0 24px 48px -12px rgb(4 22 36 / 0.28);
+
+    /* Variáveis usadas pelos componentes do starter kit (telas de Configurações). */
+    --color-background: var(--color-canvas);
+    --color-foreground: var(--color-ink);
+    --color-card: #ffffff;
+    --color-card-foreground: var(--color-ink);
+    --color-popover: #ffffff;
+    --color-popover-foreground: var(--color-ink);
+    --color-primary: var(--color-brand);
+    --color-primary-foreground: #ffffff;
+    --color-secondary: var(--color-surface);
+    --color-secondary-foreground: var(--color-ink);
+    --color-muted: var(--color-surface);
+    --color-muted-foreground: var(--color-ink-muted);
+    --color-accent: var(--color-surface);
+    --color-accent-foreground: var(--color-brand);
+    --color-destructive: var(--color-danger);
+    --color-destructive-foreground: var(--color-danger);
+    --color-border: var(--color-line);
+    --color-input: var(--color-line-input);
+    --color-ring: var(--color-brand);
+}
+
+:root {
+    /* Altura da topbar e largura máxima do conteúdo (grid do Reserva). */
+    --topbar-height: 60px;
+    --content-max: 1160px;
+}
+
+@media (min-width: 1600px) {
+    :root {
+        /* Grid Full HD: 1672 px úteis + 64 px de padding. */
+        --content-max: 1736px;
+        --topbar-height: 64px;
+        /* Escala tipográfica oficial do Costão (Montserrat desktop). */
+        --text-xs: 0.875rem; /* 14px */
+        --text-sm: 1rem; /* 16px, corpo mínimo desktop */
+        --text-base: 1rem;
+        --text-lg: 1.25rem; /* 20px, H5 */
+        --text-xl: 1.75rem; /* 28px, H4 */
+        --text-2xl: 2rem; /* 32px, H3 */
+    }
+}
+
+/* Impressão das vendas lançadas (R-56): A4 deitado, papel branco. */
+@media print {
+    @page {
+        size: A4 landscape;
+        margin: 12mm;
+    }
+
+    html,
+    body {
+        background: #ffffff;
+    }
+}
+
+@layer base {
+    * {
+        @apply border-line;
+    }
+
+    html {
+        @apply bg-canvas text-ink;
+    }
+
+    body {
+        @apply min-h-dvh bg-canvas text-sm leading-normal text-ink antialiased;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+        @apply leading-tight font-semibold text-ink;
+    }
+
+    h1 {
+        @apply text-xl tracking-[-0.02em];
+    }
+
+    :focus-visible {
+        @apply outline-2 outline-offset-2 outline-brand;
+    }
+}

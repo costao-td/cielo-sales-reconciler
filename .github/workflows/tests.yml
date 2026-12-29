@@ -1,0 +1,67 @@
+name: tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+
+    # Os testes rodam em PostgreSQL (phpunit.xml usa o banco cielo_reconciler_test).
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: cielo
+          POSTGRES_PASSWORD: cielo-ci
+          POSTGRES_DB: cielo_reconciler
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cielo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # Variáveis de ambiente têm prioridade sobre o .env copiado do .env.example.
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: cielo_reconciler
+      DB_USERNAME: cielo
+      DB_PASSWORD: cielo-ci
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_pgsql, intl, zip, gd
+          tools: composer:v2
+          coverage: none
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Create test database
+        run: PGPASSWORD=cielo-ci psql -h 127.0.0.1 -U cielo -d cielo_reconciler -c 'CREATE DATABASE cielo_reconciler_test'
+
+      - name: Setup Application
+        run: composer setup
+
+      - name: Run CI Checks
+        run: composer ci:check

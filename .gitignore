@@ -1,23 +1,51 @@
-# Python
-__pycache__/
-*.pyc
-*.pyo
-.pytest_cache/
-.venv/
+/.phpunit.cache
+/bootstrap/ssr
+/node_modules
+/public/build
+/public/fonts-manifest.dev.json
+/public/hot
+/public/storage
+/storage/*.key
+/storage/pail
+/resources/js/actions
+/resources/js/routes
+/resources/js/wayfinder
+/vendor
+.DS_Store
+.env
+.env.backup
+.env.production
+.phpactor.json
+.phpunit.result.cache
+Homestead.json
+Homestead.yaml
+npm-debug.log
+yarn-error.log
+/auth.json
+/.fleet
+/.idea
+/.nova
+/.vscode
+/.zed
+/.agents
+/.amp
+/.claude
+/.codex
+/.cursor
+/.factory
+/.grok
+/.junie
+/.kiro
+/.pi
+/.mcp.json
+/AGENTS.md
+/CLAUDE.md
+/boost.json
+/opencode.json
+/opencode.jsonc
+Thumbs.db
 
-# Dados locais, banco SQLite e logs (nunca versionar dados reais)
-data/
-*.db
-*.db-wal
-*.db-shm
-*.log
-*.log.*
-
-# Planilhas reais da Cielo (exceto arquivos fictícios de demonstração)
+# Planilhas reais da Cielo nunca entram no Git. Exceção: as fictícias usadas nos testes.
 *.xlsx
 *.xls
-!examples/*.xlsx
-
-# Sistema operacional / editores
-.DS_Store
-Thumbs.db
+!/tests/Fixtures/cielo/*.xlsx
