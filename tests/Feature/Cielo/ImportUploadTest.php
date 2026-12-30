@@ -4,6 +4,8 @@ use App\Enums\Role;
 use App\Models\Sale;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Sleep;
 
 function uploadFixture(string $name): UploadedFile
 {
@@ -74,6 +76,29 @@ it('R-09a valor que não cabe no banco volta como mensagem, não como erro 500',
     $this->actingAs(User::factory()->role(Role::Faturamento)->create())
         ->post(route('imports.store'), ['file' => new UploadedFile($path, 'vendas.xlsx', null, null, true)])
         ->assertSessionHasErrors(['file' => 'Linha 4: TID com mais de 64 caracteres.']);
+
+    expect(Sale::query()->count())->toBe(0);
+});
+
+it('planilha que o PHP recusou (acima de 10 MB) volta com mensagem em português', function () {
+    // Acima de upload_max_filesize, o PHP descarta o arquivo antes de o Laravel conferir o tamanho.
+    $refused = new UploadedFile(cieloFixture('demo_turno_14h.xlsx'), 'grande.xlsx', null, UPLOAD_ERR_INI_SIZE, true);
+
+    $this->actingAs(User::factory()->role(Role::Faturamento)->create())
+        ->post(route('imports.store'), ['file' => $refused])
+        ->assertSessionHasErrors(['file' => 'Não foi possível enviar a planilha. Confira se ela tem até 10 MB e tente de novo.']);
+
+    expect(Sale::query()->count())->toBe(0);
+});
+
+it('com outra importação em andamento, espera a vez e, se demorar, pede para tentar de novo', function () {
+    // A importação espera até 15 s pela trava. O Sleep falso adianta o relógio em vez de esperar.
+    Sleep::fake(syncWithCarbon: true);
+    Cache::lock('sales-import', 60)->get(); // trava de SalesImporter, presa por outra estação
+
+    $this->actingAs(User::factory()->role(Role::Faturamento)->create())
+        ->post(route('imports.store'), ['file' => uploadFixture('demo_turno_14h.xlsx')])
+        ->assertSessionHasErrors(['file' => 'Outra importação está em andamento. Tente de novo em alguns segundos.']);
 
     expect(Sale::query()->count())->toBe(0);
 });

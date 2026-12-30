@@ -30,6 +30,7 @@ it('R-40 R-41 lista as datas, da mais recente para a mais antiga, com os totais'
         ->where('days.1.pending_count', 1)
         ->where('days.1.total_amount', '160.50')
         ->where('days.1.done_amount', '150.50')
+        ->where('days.1.pending_amount', '10.00')
         ->where('days.1.by_shift', ['Faturamento' => 1, 'Recepção' => 1, 'Admin' => 0]));
 });
 

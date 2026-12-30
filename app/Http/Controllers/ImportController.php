@@ -29,6 +29,9 @@ class ImportController extends Controller
         ], [
             'file.extensions' => 'Envie uma planilha .xlsx ou .xls.',
             'file.max' => 'A planilha passa de 10 MB.',
+            // Acima de upload_max_filesize o PHP descarta o arquivo antes desta validação,
+            // e o erro que chega é "uploaded", não "max".
+            'file.uploaded' => 'Não foi possível enviar a planilha. Confira se ela tem até 10 MB e tente de novo.',
         ]);
 
         $file = $validated['file'];

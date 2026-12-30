@@ -9,6 +9,8 @@ use App\Enums\Shift;
 use App\Models\Sale;
 use App\Models\SaleDivergence;
 use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /** Venda de teste; só o que importa para cada caso precisa ser informado. */
 function fakeSale(string $tid, string $date = '2026-12-15', string $amount = '100.00'): ParsedSale
@@ -83,6 +85,16 @@ it('R-20a não sobrescreve valor diferente e registra a divergência uma única 
             ['tid' => 'TID-001', 'field' => 'gross_amount', 'stored' => '1850.00', 'incoming' => '9999.99'],
         ])
         ->and(SaleDivergence::query()->count())->toBe(1);
+});
+
+it('R-20a o banco não deixa apagar uma venda que tem divergência registrada', function () {
+    $this->importer->import(fakeSheet(fakeSale('TID-001', amount: '1850.00')), $this->ana, Shift::Faturamento, 'a.xlsx');
+    $this->importer->import(fakeSheet(fakeSale('TID-001', amount: '9999.99')), $this->bruno, Shift::Recepcao, 'b.xlsx');
+    $sale = Sale::query()->firstWhere('tid', 'TID-001');
+
+    // DB::transaction cria um ponto de retorno: o erro do banco não derruba a transação do teste.
+    expect(fn () => DB::transaction(fn () => $sale->delete()))->toThrow(QueryException::class);
+    expect(SaleDivergence::query()->where('sale_id', $sale->id)->count())->toBe(1);
 });
 
 it('R-20a sem diferença não gera divergência', function () {

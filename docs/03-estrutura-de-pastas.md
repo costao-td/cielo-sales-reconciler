@@ -22,6 +22,7 @@ app/
 ├── Http/
 │   ├── Controllers/               # Today, History, Import, Reconciliation, SalesExport, Settings/Profile
 │   ├── Middleware/HandleInertiaRequests.php  # Dados compartilhados com todas as páginas
+│   ├── Middleware/SecurityHeaders.php        # Cabeçalhos de segurança em toda resposta
 │   └── Resources/SaleResource.php # Formato da venda enviado para a tela
 ├── Models/                        # Sale, Import, SaleDivergence, ReconciliationEvent, User
 ├── Policies/SalePolicy.php        # Quem importa, marca e desmarca
@@ -66,6 +67,7 @@ Makefile                           # Atalhos do Docker (make help)
 tests/
 ├── Feature/Cielo/                 # Importação, conferência, Última data, Todas as datas, exportação
 ├── Feature/Auth, Feature/Settings # Login pelo AD (com o AD simulado), limites e perfil
+├── Feature/SecurityHeadersTest.php # Cabeçalhos de segurança
 ├── Unit/Cielo/                    # Leitura de planilha, moeda, datas, dia operacional
 ├── Unit/Auth/                     # Perfil pelos grupos do AD e escape do login
 ├── Fixtures/cielo/                # Planilhas fictícias da Cielo (únicas .xlsx permitidas no Git)

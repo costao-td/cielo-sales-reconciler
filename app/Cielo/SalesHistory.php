@@ -4,6 +4,7 @@ namespace App\Cielo;
 
 use App\Enums\Shift;
 use App\Models\Sale;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
@@ -40,6 +41,7 @@ final class SalesHistory
             'pending_count' => (int) $r->total_count - (int) $r->done_count,
             'total_amount' => SalesDay::money($r->total_amount),
             'done_amount' => SalesDay::money($r->done_amount),
+            'pending_amount' => SalesDay::money(BigDecimal::of((string) $r->total_amount)->minus((string) $r->done_amount)),
             'by_shift' => [
                 Shift::Faturamento->value => (int) $r->faturamento_count,
                 Shift::Recepcao->value => (int) $r->recepcao_count,

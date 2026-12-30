@@ -56,6 +56,7 @@ Além das de [04-como-rodar-localmente.md](04-como-rodar-localmente.md):
 - **Extensões do PHP:** `pdo_pgsql`, `intl`, `zip`, `gd`, `mbstring`, `xml`, `curl` e `ldap`.
 - **Active Directory:** a VM precisa alcançar o controlador de domínio na porta 389, pelo nome DNS. Para o PHP-FPM confiar no certificado do AD mesmo com `clear_env = yes`, faça como o TD Academy: copie `docker/certs/costao-hercules-ca.crt` para `/usr/local/share/ca-certificates/`, rode `update-ca-certificates` e aponte `TLS_CACERT /etc/ssl/certs/ca-certificates.crt` no `/etc/ldap/ldap.conf`. As variáveis `LDAP_*` estão em [04-como-rodar-localmente.md](04-como-rodar-localmente.md).
 - **Fuso:** o app e a conexão do banco usam `America/Sao_Paulo`; o relógio da VM deve estar sincronizado (NTP).
+- **Cabeçalhos de segurança:** o app já envia `X-Frame-Options`, `X-Content-Type-Options` e `Referrer-Policy`. Com o HTTPS no ar, faltam o `Strict-Transport-Security` (HSTS) e uma CSP testada com o build de produção.
 - **Proxy:** se houver proxy reverso na frente do Nginx, configurar os proxies confiáveis do Laravel; sem isso, o IP do visitante e o HTTPS não são reconhecidos.
 - **Filas e agendador:** o app não usa fila nem tarefas agendadas por enquanto.
 - **Permissões de pasta:** `storage/` e `bootstrap/cache/` graváveis pelo usuário do PHP-FPM.

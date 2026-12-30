@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -18,6 +19,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Primeiro da fila: envolve todos os outros, então vale para toda resposta,
+        // inclusive páginas de erro e o download da exportação.
+        $middleware->prepend(SecurityHeaders::class);
 
         $middleware->web(append: [
             HandleInertiaRequests::class,

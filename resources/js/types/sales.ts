@@ -57,6 +57,7 @@ export type HistoryDay = {
     pending_count: number;
     total_amount: string;
     done_amount: string;
+    pending_amount: string;
     by_shift: Record<Shift, number>;
     updated_at: string | null;
 };

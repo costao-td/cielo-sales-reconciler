@@ -1,5 +1,5 @@
-import { Head, usePage, usePoll } from '@inertiajs/react';
-import { FileSpreadsheet } from 'lucide-react';
+import { Head, Link, usePage, usePoll } from '@inertiajs/react';
+import { ChevronRight, FileSpreadsheet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Panel, SectionBar } from '@/components/costao/panel';
 import { DayActions } from '@/components/sales/day-actions';
@@ -14,6 +14,7 @@ import {
     formatDateHeader,
     formatDateTimeShort,
 } from '@/lib/format';
+import { show } from '@/routes/history';
 import type {
     ImportResult,
     LatestImport,
@@ -141,9 +142,15 @@ export default function Today({
 
                             <section>
                                 <SectionBar title="Vendas">
+                                    {/* O link abre a data pendente mais antiga (R-15a). */}
                                     {pendingBefore.count > 0 &&
                                         pendingBefore.oldest_date && (
-                                            <span className="text-[13px] font-semibold text-warn-ink">
+                                            <Link
+                                                href={show(
+                                                    pendingBefore.oldest_date,
+                                                )}
+                                                className="inline-flex items-center gap-1 text-[13px] font-semibold text-warn-ink hover:underline"
+                                            >
                                                 {pendingBefore.count}{' '}
                                                 pendente(s) em datas anteriores
                                                 ·{' '}
@@ -154,7 +161,8 @@ export default function Today({
                                                 {formatDateBR(
                                                     pendingBefore.oldest_date,
                                                 )}
-                                            </span>
+                                                <ChevronRight className="size-4" />
+                                            </Link>
                                         )}
                                 </SectionBar>
                                 <SalesTable

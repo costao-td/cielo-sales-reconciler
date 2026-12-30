@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 import { useMemo, useState } from 'react';
 import { Panel, SectionBar, StatusInline } from '@/components/costao/panel';
 import { SalesTable } from '@/components/sales/sales-table';
-import { formatBRL, formatDateHeader } from '@/lib/format';
+import { formatBRL, formatDateHeader, formatDateTimeShort } from '@/lib/format';
 import { index as historyIndex, show } from '@/routes/history';
 import type {
     HistoryDay,
@@ -229,7 +229,21 @@ export default function HistoryIndex({
                                             </p>
                                             <p className="mt-0.5 text-[13px] text-ink-muted tabular-nums">
                                                 {day.total_count} venda(s) ·{' '}
-                                                {formatBRL(day.total_amount)}
+                                                {formatBRL(day.total_amount)} ·
+                                                Lançado{' '}
+                                                {formatBRL(day.done_amount)} ·
+                                                Pendente{' '}
+                                                {formatBRL(day.pending_amount)}
+                                            </p>
+                                            <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
+                                                {Object.entries(day.by_shift)
+                                                    .map(
+                                                        ([shift, count]) =>
+                                                            `${shift}: ${count}`,
+                                                    )
+                                                    .join(' · ')}
+                                                {day.updated_at &&
+                                                    ` · atualizado em ${formatDateTimeShort(day.updated_at)}`}
                                             </p>
                                         </div>
 

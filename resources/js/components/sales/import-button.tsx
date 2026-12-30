@@ -7,6 +7,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { store } from '@/routes/imports';
 
 const ACCEPTED = '.xlsx,.xls';
+/** Mesmo limite do servidor. Acima dele o PHP descarta o arquivo antes de o Laravel ler. */
+const MAX_BYTES = 10 * 1024 * 1024;
 
 function hasFiles(event: DragEvent): boolean {
     return Array.from(event.dataTransfer?.types ?? []).includes('Files');
@@ -22,6 +24,13 @@ export function ImportButton({ hasSales }: { hasSales: boolean }) {
     const [dragging, setDragging] = useState(false);
 
     const upload = useCallback((file: File) => {
+        // Avisa na hora, sem enviar um arquivo que o servidor vai recusar.
+        if (file.size > MAX_BYTES) {
+            toast.error('A planilha passa de 10 MB.');
+
+            return;
+        }
+
         router.post(
             store.url(),
             { file },

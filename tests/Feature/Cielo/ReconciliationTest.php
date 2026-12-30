@@ -5,6 +5,8 @@ use App\Enums\Shift;
 use App\Models\ReconciliationEvent;
 use App\Models\Sale;
 use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 function userWith(Role $role, string $name = 'Pessoa'): User
 {
@@ -123,6 +125,15 @@ it('R-67 cada marcação e desmarcação fica registrada na auditoria', function
         ['user_name' => 'Ana', 'action' => ReconciliationEvent::RECONCILED],
         ['user_name' => 'Ana', 'action' => ReconciliationEvent::UNRECONCILED],
     ]);
+});
+
+it('R-67 o banco não deixa apagar uma venda que tem histórico de conferência', function () {
+    $sale = Sale::factory()->create();
+    $this->actingAs(userWith(Role::Faturamento))->post(route('sales.reconciliation.store', $sale));
+
+    // DB::transaction cria um ponto de retorno: o erro do banco não derruba a transação do teste.
+    expect(fn () => DB::transaction(fn () => $sale->delete()))->toThrow(QueryException::class);
+    expect(ReconciliationEvent::query()->where('sale_id', $sale->id)->count())->toBe(1);
 });
 
 it('visitante não acessa a conferência', function () {

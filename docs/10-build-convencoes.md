@@ -32,9 +32,10 @@ Antes de considerar uma mudança pronta, essas checagens precisam passar.
 - Nenhum teste fala com o AD de verdade: o `phpunit.xml` deixa `LDAP_URL` vazio e os testes simulam o AD.
 - A planilha é lida com os leitores de Excel do PhpSpreadsheet, sem executar fórmulas (uma fórmula como `WEBSERVICE` faria o servidor acessar URLs escolhidas por quem montou o arquivo).
 - A exportação grava texto como texto (`StringValueBinder` em `SalesExport`): um valor que começa com `=`, vindo da planilha ou do nome da pessoa, não vira fórmula no Excel de quem abre o arquivo.
-- Upload limitado a `.xlsx`/`.xls` e 10 MB; o conteúdo é conferido pelo leitor, não só pela extensão.
+- Upload limitado a `.xlsx`/`.xls` e 10 MB; o conteúdo é conferido pelo leitor, não só pela extensão. O botão confere o tamanho antes de enviar, porque acima do limite o PHP descarta o arquivo antes de o Laravel validar.
+- Toda resposta leva `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` e `Referrer-Policy: same-origin` (`app/Http/Middleware/SecurityHeaders.php`). HSTS e CSP entram com o endereço HTTPS de produção (ver [11-docker-e-deploy.md](11-docker-e-deploy.md)).
 - O usuário do banco (`cielo`) não é administrador nem cria bancos.
-- Toda marcação e desmarcação fica em `reconciliation_events`.
+- Toda marcação e desmarcação fica em `reconciliation_events`, e o banco não deixa apagar uma venda que tem esse histórico.
 
 ## Checklists de extensão
 

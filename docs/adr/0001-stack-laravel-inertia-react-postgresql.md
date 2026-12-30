@@ -1,7 +1,7 @@
 # 0001 - Stack Laravel, Inertia, React e PostgreSQL
 
 **Date:** 2026-12-29
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 

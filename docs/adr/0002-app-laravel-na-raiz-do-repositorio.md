@@ -1,7 +1,7 @@
 # 0002 - App Laravel na raiz do repositório
 
 **Date:** 2026-12-29
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 

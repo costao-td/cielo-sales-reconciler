@@ -1,7 +1,7 @@
 # 0004 - Login pelo Active Directory no padrão do TD Academy
 
 **Date:** 2026-12-29
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 

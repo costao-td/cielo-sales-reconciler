@@ -48,6 +48,7 @@ export function PrintSheet({ date, sales, doneAmount }: Props) {
                         <th className="py-1 pr-2">Bandeira</th>
                         <th className="py-1 pr-2 text-right">Valor bruto</th>
                         <th className="py-1 pr-2">TID</th>
+                        <th className="py-1 pr-2">Turno</th>
                         <th className="py-1">Lançado por</th>
                     </tr>
                 </thead>
@@ -68,6 +69,9 @@ export function PrintSheet({ date, sales, doneAmount }: Props) {
                                 {formatAmount(sale.gross_amount)}
                             </td>
                             <td className="py-1 pr-2">{sale.tid}</td>
+                            <td className="py-1 pr-2">
+                                {sale.reconciled_shift}
+                            </td>
                             <td className="py-1">
                                 {sale.reconciled_by_name} (
                                 {formatTime(sale.reconciled_at!)})

@@ -87,7 +87,7 @@ erDiagram
 - `users.username` único sem diferenciar maiúsculas (índice em `lower(username)`).
 - `sales_reconciliation_consistent` (CHECK): `reconciled_at`, `reconciled_by_name` e `reconciled_shift` ficam todos preenchidos ou todos vazios.
 - `sales_reconciled_shift_valid` (CHECK): turno só pode ser Faturamento, Recepção ou Admin.
-- `sales.import_id` com `restrict` ao apagar a importação; divergências e eventos apagam junto com a venda.
+- `sales.import_id`, `sale_divergences.sale_id` e `reconciliation_events.sale_id` com `restrict`: o banco recusa apagar uma importação que trouxe vendas e uma venda que tem divergência ou histórico de conferência. A auditoria não some junto com a venda.
 - Quem lançou e quem importou também ficam gravados por nome, então o histórico continua legível se o usuário for removido.
 
 ## Enums (PHP)

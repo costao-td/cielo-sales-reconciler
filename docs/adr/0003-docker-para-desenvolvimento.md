@@ -1,7 +1,7 @@
 # 0003 - Docker para o ambiente de desenvolvimento
 
 **Date:** 2026-12-29
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
